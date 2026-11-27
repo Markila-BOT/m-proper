@@ -1,6 +1,6 @@
 import { useMemo } from 'react'
 import { createFileRoute } from '@tanstack/react-router'
-import { useLocalStorage } from '../hooks'
+import { useTransactions } from '../hooks'
 import {
   useSelectedProperty,
   usePropertiesWithStates,
@@ -13,8 +13,8 @@ export const Route = createFileRoute('/_authenticated/overview')({
 })
 
 function OverviewView() {
-  // Local storage management
-  const { transactions } = useLocalStorage()
+  // The ledger, from the server.
+  const { transactions } = useTransactions()
 
   const { selectedProperty } = useSelectedProperty()
   const { properties } = usePropertiesWithStates()

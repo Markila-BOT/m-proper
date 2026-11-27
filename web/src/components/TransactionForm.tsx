@@ -14,6 +14,8 @@ import type { Property } from '../types/properties'
 import { TRANSACTION_TYPE, TRANSACTION_TYPE_LABELS } from '#/lib/domain'
 import { localDateString } from '#/lib/format'
 import { EXPENSE_CATEGORIES, INCOME_CATEGORIES } from '../transactions'
+import { newLedgerId } from '../transactions/rows'
+import { createFailureNotice } from '../transactions/failures'
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from './ui/dialog'
 import { Label } from './ui/label'
 import { Button } from './ui/button'
@@ -34,7 +36,13 @@ const UNCHOSEN = '__none__'
 type TransactionFormProps = {
   properties: Property[]
   selectedProperty: string
-  onAddTransaction: (transaction: Omit<Transaction, 'id'>) => void
+  // Resolves when the server has the line; rejects when it does not, and
+  // the form keeps every field it holds. The id travels with the call so a
+  // retry reuses the one the first attempt minted.
+  onAddTransaction: (
+    transaction: Omit<Transaction, 'id'>,
+    id: string,
+  ) => Promise<unknown>
   isOpen: boolean
   onClose: () => void
   // Where focus lands when the dialog closes: the "+ Add transaction"
@@ -76,6 +84,15 @@ export default function TransactionForm({
     blankFormData(selectedProperty),
   )
   const [validationError, setValidationError] = useState<string | null>(null)
+  // The server's refusal, printed in the same stamp as the validation
+  // voice: a failed create keeps the sheet open with every field intact.
+  const [submitError, setSubmitError] = useState<string | null>(null)
+  const [isSubmitting, setIsSubmitting] = useState(false)
+
+  // The line's id, minted before its first request and kept across retries:
+  // a create that timed out ambiguously answers with the existing row
+  // instead of adding a twin. Cleared only once the server has the line.
+  const submissionIdRef = useRef<string | null>(null)
 
   // Where "Record & new" leaves the hand for the next line: the
   // description is where the writing starts.
@@ -102,9 +119,10 @@ export default function TransactionForm({
         : `${items.slice(0, -1).join(', ')}, and ${items[items.length - 1]}`
 
   // Records one line and re-opens the form clean. Returns whether the
-  // line recorded; the two submit paths differ only in what happens
-  // next — Record closes the dialog, Record & new keeps it open.
-  const record = (): boolean => {
+  // server has it; the two submit paths differ only in what happens next —
+  // Record closes the dialog, Record & new keeps it open.
+  const record = async (): Promise<boolean> => {
+    if (isSubmitting) return false
     if (missingFields.length > 0) {
       setValidationError(
         `The line is unfinished: give it ${englishList(missingFields)}.`,
@@ -119,30 +137,56 @@ export default function TransactionForm({
       return false
     }
 
-    onAddTransaction({
-      date: formData.date,
-      description: formData.description,
-      category: formData.category,
-      amount,
-      type: formData.type,
-      property: formData.property,
-    })
-
-    setFormData(blankFormData(selectedProperty))
     setValidationError(null)
+    setSubmitError(null)
+    setIsSubmitting(true)
+    const id = submissionIdRef.current ?? newLedgerId()
+    submissionIdRef.current = id
+
+    try {
+      await onAddTransaction(
+        {
+          date: formData.date,
+          description: formData.description,
+          category: formData.category,
+          amount,
+          type: formData.type,
+          property: formData.property,
+        },
+        id,
+      )
+    } catch (error) {
+      // The sheet stays open and the fields stay exactly as typed; the
+      // failure prints where the landlord is still writing.
+      setSubmitError(createFailureNotice(error))
+      return false
+    } finally {
+      setIsSubmitting(false)
+    }
+
+    submissionIdRef.current = null
+    setFormData(blankFormData(selectedProperty))
     return true
   }
 
-  const handleSubmit = (e: React.FormEvent) => {
+  const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault()
-    if (record()) onClose()
+    if (await record()) onClose()
   }
 
   // The batch-entry path: record the line, keep the dialog open with a
   // clean form, and the hand stays inside — the next line begins at the
   // description.
-  const handleRecordAndNew = () => {
-    if (record()) descriptionRef.current?.focus()
+  const handleRecordAndNew = async () => {
+    if (await record()) descriptionRef.current?.focus()
+  }
+
+  // Every close path drops the pending id: a line written after the sheet
+  // is reopened is a new line, not a retry of the one abandoned.
+  const handleClose = () => {
+    submissionIdRef.current = null
+    setSubmitError(null)
+    onClose()
   }
 
   // The category list follows the entry's type, exactly as before.
@@ -157,7 +201,7 @@ export default function TransactionForm({
     <Dialog
       open={isOpen}
       onOpenChange={(open) => {
-        if (!open) onClose()
+        if (!open) handleClose()
       }}
     >
       <DialogContent
@@ -305,12 +349,12 @@ export default function TransactionForm({
             />
           </div>
 
-          {validationError && (
+          {(submitError ?? validationError) && (
             <p
               role="alert"
               className="rounded-[2px] border-[1.5px] border-stamp bg-paper px-3 py-2.5 font-mono text-[11px] font-bold uppercase tracking-[0.18em] text-stamp"
             >
-              {validationError}
+              {submitError ?? validationError}
             </p>
           )}
 
@@ -319,7 +363,7 @@ export default function TransactionForm({
               type="button"
               variant="outline"
               className="h-9 flex-1 rounded-[2px]"
-              onClick={onClose}
+              onClick={handleClose}
             >
               Cancel
             </Button>
@@ -330,10 +374,15 @@ export default function TransactionForm({
               variant="outline"
               className="h-9 flex-1 rounded-[2px]"
               onClick={handleRecordAndNew}
+              disabled={isSubmitting}
             >
               Record & new
             </Button>
-            <Button type="submit" className="h-9 flex-1 rounded-[2px]">
+            <Button
+              type="submit"
+              className="h-9 flex-1 rounded-[2px]"
+              disabled={isSubmitting}
+            >
               Record entry
             </Button>
           </div>

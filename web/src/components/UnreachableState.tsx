@@ -11,23 +11,53 @@
 // Every mount renders this same component, so `data-unreachable` keys it
 // structurally and role="status" lets assistive tech announce it; the
 // acceptance suite asserts that marker, never the prose, leaving the
-// exact words to the voice.
+// exact words to the voice. The ledger's own mounts (the sheet and the
+// totals strip) carry `surface="transactions"`, because a failed ledger
+// fetch is a different fact from a failed property fetch.
+
+type UnreachableSurface = 'properties' | 'transactions'
 
 type UnreachableStateProps = {
   // The mount's own placement (the totals strip passes ml-auto so the
   // state takes the scope-note slot); the voice stays the component's.
   className?: string
+  // Which fetch failed — the structural marker the suite keys on.
+  surface?: UnreachableSurface
+  // The ledger's mounts offer the retry the ledger's failure state names;
+  // the properties mounts keep their reload wording.
+  onRetry?: () => void
 }
 
-export function UnreachableState({ className = '' }: UnreachableStateProps) {
+const PROSE: Record<UnreachableSurface, string> = {
+  properties: 'The ledger server is unreachable — start the API, then reload.',
+  transactions:
+    'The ledger server is unreachable — the entries cannot be shown. Start the API, then try again.',
+}
+
+export function UnreachableState({
+  className = '',
+  surface = 'properties',
+  onRetry,
+}: UnreachableStateProps) {
   return (
-    <p
-      role="status"
-      data-unreachable="properties"
-      className={`font-sans text-caption font-semibold uppercase tracking-[0.14em] text-ink ${className}`}
-    >
-      The ledger server is unreachable — start the API, then reload.
-    </p>
+    <div className={`flex flex-wrap items-center gap-x-3 gap-y-1 ${className}`}>
+      <p
+        role="status"
+        data-unreachable={surface}
+        className="font-sans text-caption font-semibold uppercase tracking-[0.14em] text-ink"
+      >
+        {PROSE[surface]}
+      </p>
+      {onRetry ? (
+        <button
+          type="button"
+          onClick={onRetry}
+          className="rounded-[2px] border border-rule px-2 py-0.5 font-sans text-caption font-semibold text-ink-soft transition-colors hover:text-ink focus-visible:outline-2 focus-visible:outline-print"
+        >
+          Try again
+        </button>
+      ) : null}
+    </div>
   )
 }
 

@@ -9,13 +9,15 @@
 // cell exactly as the ledger's does — hover/focus-revealed control, the
 // stamp confirm cluster at sm and up, a 44px bottom sheet below it, focus
 // arriving at Keep and returning to the control that opened it.
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import {
   usePropertiesWithStates,
   useDeleteProperty,
 } from '../hooks/useProperties'
-import { useLocalStorage } from '../hooks/useLocalStorage'
 import { usePropertySummaries } from '../hooks/usePropertySummaries'
+import { useTransactions } from '../hooks/useTransactions'
+import { propertyDeleteLedgerCopy } from '../transactions/propertyDeletion'
+import type { PropertyDeleteLedgerKnowledge } from '../transactions/propertyDeletion'
 import { FiAlertCircle, FiTrash2 } from 'react-icons/fi'
 import { PropertyTypeIcon } from './PropertyTypeIcon'
 import { UnreachableState } from './UnreachableState'
@@ -33,7 +35,14 @@ const frozenNameCell =
 
 export default function PropertiesList() {
   const { properties, isLoading, error, isEmpty } = usePropertiesWithStates()
-  const { transactions } = useLocalStorage()
+  // The ledger's own condition matters to the confirmation: the count it
+  // names must come from loaded rows, and an unloaded or unreadable ledger
+  // must never be reported as "no entries".
+  const {
+    transactions,
+    isLoading: isLedgerLoading,
+    error: ledgerError,
+  } = useTransactions()
   const deleteProperty = useDeleteProperty()
   const [deleteError, setDeleteError] = useState<string | null>(null)
   const [confirmingId, setConfirmingId] = useState<string | null>(null)
@@ -50,6 +59,30 @@ export default function PropertiesList() {
   const summaryByPropertyId = new Map(
     propertySummaries.map((summary) => [summary.property.id, summary]),
   )
+
+  // How many ledger entries each property carries. Deleting the property
+  // deletes them with it, so the confirmation names this count.
+  const ledgerCountByPropertyId = useMemo(() => {
+    const counts = new Map<string, number>()
+    for (const transaction of transactions) {
+      counts.set(
+        transaction.property,
+        (counts.get(transaction.property) ?? 0) + 1,
+      )
+    }
+    return counts
+  }, [transactions])
+
+  const ledgerDeletionKnowledge = (
+    propertyId: string,
+  ): PropertyDeleteLedgerKnowledge => {
+    if (ledgerError) return { kind: 'unknown' }
+    if (isLedgerLoading) return { kind: 'loading' }
+    return {
+      kind: 'counted',
+      count: ledgerCountByPropertyId.get(propertyId) ?? 0,
+    }
+  }
 
   // Focus discipline as the codebase keeps it: the page title is where
   // focus lands when a deleted row cannot hold it.
@@ -345,28 +378,37 @@ export default function PropertiesList() {
                             if (event.key === 'Escape')
                               closeConfirm(property.id)
                           }}
-                          className="absolute top-1/2 right-0 z-20 hidden -translate-y-1/2 items-center gap-2.5 rounded-[2px] border border-rule bg-paper px-2.5 py-1.5 shadow-lg sm:flex"
+                          className="absolute top-1/2 right-0 z-20 hidden w-[22rem] -translate-y-1/2 flex-col gap-1.5 rounded-[2px] border border-rule bg-paper px-2.5 py-1.5 shadow-lg sm:flex"
                         >
-                          <span className="inline-block -rotate-2 rounded-[2px] border-[1.5px] border-stamp px-2 py-0.5 font-mono text-[11px] font-bold uppercase tracking-[0.18em] text-stamp">
-                            Delete this property?
-                          </span>
-                          <button
-                            type="button"
-                            onClick={() => void confirmDelete(property)}
-                            disabled={deleteProperty.isPending}
-                            className="rounded-[2px] bg-stamp px-2 py-0.5 font-sans text-caption font-semibold text-paper transition-colors hover:opacity-90 focus-visible:outline-2 focus-visible:outline-print disabled:opacity-40"
-                          >
-                            Delete
-                          </button>
-                          <button
-                            ref={keepPanelRef}
-                            type="button"
-                            onClick={() => closeConfirm(property.id)}
-                            disabled={deleteProperty.isPending}
-                            className="rounded-[2px] border border-rule px-2 py-0.5 font-sans text-caption font-semibold text-ink-soft transition-colors hover:text-ink focus-visible:outline-2 focus-visible:outline-print"
-                          >
-                            Keep
-                          </button>
+                          <div className="flex items-center gap-2.5">
+                            <span className="inline-block -rotate-2 whitespace-nowrap rounded-[2px] border-[1.5px] border-stamp px-2 py-0.5 font-mono text-[11px] font-bold uppercase tracking-[0.18em] text-stamp">
+                              Delete this property?
+                            </span>
+                            <button
+                              type="button"
+                              onClick={() => void confirmDelete(property)}
+                              disabled={deleteProperty.isPending}
+                              className="rounded-[2px] bg-stamp px-2 py-0.5 font-sans text-caption font-semibold text-paper transition-colors hover:opacity-90 focus-visible:outline-2 focus-visible:outline-print disabled:opacity-40"
+                            >
+                              Delete
+                            </button>
+                            <button
+                              ref={keepPanelRef}
+                              type="button"
+                              onClick={() => closeConfirm(property.id)}
+                              disabled={deleteProperty.isPending}
+                              className="rounded-[2px] border border-rule px-2 py-0.5 font-sans text-caption font-semibold text-ink-soft transition-colors hover:text-ink focus-visible:outline-2 focus-visible:outline-print"
+                            >
+                              Keep
+                            </button>
+                          </div>
+                          {/* The loss the cascade will cause, named before
+                              the operator confirms. */}
+                          <p className="font-sans text-caption text-ink-soft">
+                            {propertyDeleteLedgerCopy(
+                              ledgerDeletionKnowledge(property.id),
+                            )}
+                          </p>
                         </div>
                       )}
                     </td>
@@ -430,6 +472,13 @@ export default function PropertiesList() {
           <p className="mb-3">
             <span className="inline-block -rotate-2 rounded-[2px] border-[1.5px] border-stamp px-2 py-0.5 font-mono text-[11px] font-bold uppercase tracking-[0.18em] text-stamp">
               Delete this property?
+            </span>
+            {/* The entries the cascade will take, named before the thumb
+                reaches Delete. */}
+            <span className="mt-2 block font-sans text-caption text-ink-soft">
+              {propertyDeleteLedgerCopy(
+                ledgerDeletionKnowledge(confirmingProperty.id),
+              )}
             </span>
           </p>
           <div className="grid grid-cols-2 gap-3">

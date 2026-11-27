@@ -1,10 +1,10 @@
 import { usePropertiesWithStates } from './useProperties'
 import { usePropertySummaries } from './usePropertySummaries'
-import { useLocalStorage } from './useLocalStorage'
+import { useTransactions } from './useTransactions'
 
 export function usePropertySidebar() {
   const { properties, isLoading, error } = usePropertiesWithStates()
-  const { transactions } = useLocalStorage()
+  const { transactions } = useTransactions()
   const propertySummaries = usePropertySummaries(properties, transactions)
 
   return {

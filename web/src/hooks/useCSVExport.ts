@@ -1,6 +1,7 @@
 import type { Transaction } from '../types/transactions'
 import type { Property } from '../types/properties'
 import { toCSV } from '../transactions'
+import { downloadCSV } from '../lib/download'
 import { localDateString } from '../lib/format'
 
 // The honest slice names, shared by the export control and its stamp: at
@@ -17,18 +18,12 @@ export function useCSVExport() {
     sliceLabel: ExportSliceLabel,
   ) => {
     // The transactions module owns the row building (RFC-4180 quoting);
-    // the browser dance stays here.
+    // the browser dance lives in the download helper.
     const csvContent = toCSV(displayedTransactions, properties)
-
-    const blob = new Blob([csvContent], { type: 'text/csv' })
-    const url = URL.createObjectURL(blob)
-    const a = document.createElement('a')
-    a.href = url
-    a.download = `landlord-ledger-${
+    const slice =
       sliceLabel === 'All entries' ? 'all-entries' : 'displayed-ledger'
-    }-${localDateString()}.csv`
-    a.click()
-    URL.revokeObjectURL(url)
+
+    downloadCSV(csvContent, `landlord-ledger-${slice}-${localDateString()}.csv`)
   }
 
   return { exportToCSV }
