@@ -2,7 +2,12 @@ import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import type { TestContext } from 'node:test'
 
-import { propertiesApi } from './api-client.ts'
+import {
+  isAlreadyGone,
+  propertiesApi,
+  queryKeys,
+  transactionsApi,
+} from './api-client.ts'
 
 // The client's wire contract after the routes moved beside the pages (web-app
 // spec "Property calls stay on the app's origin"): every properties call is a
@@ -148,4 +153,172 @@ test('rejects when the network request fails', async (t) => {
   })
 
   await assert.rejects(propertiesApi.getAll(), TypeError)
+})
+
+const transaction = {
+  id: 'transaction-one',
+  propertyId: 'property-one',
+  date: '2026-11-26',
+  description: 'Rent',
+  category: 'Rent',
+  type: 'income',
+  amount: 1250.5,
+  createdAt: '2026-11-26T00:00:00.000Z',
+} as const
+
+test("requests the transactions list on the app's own origin", async (t) => {
+  const calls = stubFetch(t, () => success([]))
+
+  await transactionsApi.getAll()
+
+  assert.equal(calls.length, 1)
+  assert.equal(calls[0]?.url, '/api/transactions')
+  assert.equal(calls[0]?.init?.credentials, 'same-origin')
+})
+
+test('returns the rows from a successful transaction envelope', async (t) => {
+  stubFetch(t, () => success([transaction]))
+
+  const transactions = await transactionsApi.getAll()
+
+  assert.deepEqual(transactions, [transaction])
+})
+
+test('creates a transaction through the same-origin collection route', async (t) => {
+  const calls = stubFetch(t, () => success(transaction, 201))
+
+  await transactionsApi.create({
+    propertyId: 'property-one',
+    date: '2026-11-26',
+    description: 'Rent',
+    category: 'Rent',
+    type: 'income',
+    amount: 1250.5,
+  })
+
+  assert.equal(calls[0]?.url, '/api/transactions')
+  assert.equal(calls[0]?.init?.method, 'POST')
+})
+
+test('sends the transaction create body as JSON', async (t) => {
+  const calls = stubFetch(t, () => success(transaction, 201))
+  const input = {
+    propertyId: 'property-one',
+    date: '2026-11-26',
+    description: 'Rent',
+    category: 'Rent',
+    type: 'income',
+    amount: 1250.5,
+  } as const
+
+  await transactionsApi.create(input)
+
+  const headers = new Headers(calls[0]?.init?.headers)
+
+  assert.equal(headers.get('Content-Type'), 'application/json')
+  assert.deepEqual(JSON.parse(String(calls[0]?.init?.body)), input)
+})
+
+test('returns the created transaction from a successful envelope', async (t) => {
+  stubFetch(t, () => success(transaction, 201))
+
+  const created = await transactionsApi.create({
+    propertyId: 'property-one',
+    date: '2026-11-26',
+    description: 'Rent',
+    category: 'Rent',
+    type: 'income',
+    amount: 1250.5,
+  })
+
+  assert.deepEqual(created, transaction)
+})
+
+test('removes a transaction through the same-origin item route', async (t) => {
+  const calls = stubFetch(t, () => success(undefined))
+
+  await transactionsApi.remove('transaction-one')
+
+  assert.equal(calls[0]?.url, '/api/transactions/transaction-one')
+  assert.equal(calls[0]?.init?.method, 'DELETE')
+})
+
+test('rejects with the envelope message when a transaction call is unsuccessful', async (t) => {
+  stubFetch(t, () =>
+    json(
+      {
+        message: 'Property 00000000-0000-0000-0000-000000000000 not found',
+        success: false,
+      },
+      404,
+    ),
+  )
+
+  await assert.rejects(transactionsApi.remove('transaction-one'), {
+    message: 'Property 00000000-0000-0000-0000-000000000000 not found',
+  })
+})
+
+test('rejects an unreadable transaction response with the app message', async (t) => {
+  stubFetch(
+    t,
+    () =>
+      new Response('<html>Not found</html>', {
+        status: 200,
+        headers: { 'Content-Type': 'text/html' },
+      }),
+  )
+
+  await assert.rejects(transactionsApi.getAll(), (error: unknown) => {
+    assert.ok(error instanceof Error)
+    assert.equal(
+      error.message,
+      'The server sent an unreadable response. Try again shortly.',
+    )
+
+    return true
+  })
+})
+
+// A delete's 404 means the row is not there — the delete's own goal. The
+// client must read that answer as done, not as a failure, while every other
+// rejected call keeps being a failure.
+test('treats a 404 on a transaction delete as already gone', async (t) => {
+  stubFetch(t, () =>
+    json(
+      { message: 'Transaction transaction-one not found', success: false },
+      404,
+    ),
+  )
+
+  await assert.rejects(transactionsApi.remove('transaction-one'), (error) => {
+    assert.ok(isAlreadyGone(error))
+
+    return true
+  })
+})
+
+test('does not treat a failed transaction delete as already gone', async (t) => {
+  stubFetch(t, () =>
+    json(
+      { message: 'The database is temporarily unavailable.', success: false },
+      503,
+    ),
+  )
+
+  await assert.rejects(transactionsApi.remove('transaction-one'), (error) => {
+    assert.equal(isAlreadyGone(error), false)
+
+    return true
+  })
+})
+
+test('does not treat an error without a status as already gone', () => {
+  assert.equal(isAlreadyGone(new Error('Transaction not found')), false)
+})
+
+// The ledger hooks key the owner's list under this shape; the mutations
+// invalidate the same key so every mounted ledger refetches.
+test('keys the ledger list under the transactions list keys', () => {
+  assert.deepEqual(queryKeys.transactions.lists(), ['transactions', 'list'])
 })

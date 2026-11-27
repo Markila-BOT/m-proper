@@ -11,11 +11,14 @@ import { sql } from 'drizzle-orm'
 import {
   boolean,
   check,
+  date,
   foreignKey,
   index,
   integer,
+  numeric,
   pgSchema,
   pgTable,
+  primaryKey,
   text,
   timestamp,
   uuid,
@@ -74,5 +77,69 @@ export const properties = pgTable(
       table.createdAt.desc().nullsFirst(),
     ),
     index('properties_owner_id_idx').on(table.ownerId),
+  ],
+)
+
+/**
+ * The ledger. A transaction belongs to one owner through the composite key and
+ * to one property through a cascading reference, so deleting a property removes
+ * its entries in the database rather than in an application loop (design
+ * decision 1).
+ *
+ * The composite `(owner_id, id)` key makes an id owner-scoped: the same client
+ * id may exist under two owners, and an owner's repeated create is idempotent.
+ * The owner/property consistency is an API rule; the database constrains each
+ * reference on its own.
+ *
+ * RLS, the missing client policies, and the grant revokes are hand-authored in
+ * the migration: drizzle-kit cannot model them (ADR-0011).
+ */
+export const transactions = pgTable(
+  'transactions',
+  {
+    ownerId: uuid('owner_id').notNull(),
+    propertyId: uuid('property_id').notNull(),
+    id: uuid('id').notNull(),
+    date: date('date').notNull(),
+    description: text('description').notNull(),
+    category: text('category').notNull(),
+    type: text('type').notNull(),
+    amount: numeric('amount', { precision: 12, scale: 2 }).notNull(),
+    createdAt: timestamp('created_at', { withTimezone: true })
+      .notNull()
+      .defaultNow(),
+  },
+  (table) => [
+    // Constraint names match PostgreSQL's defaults, so a catalog diff has
+    // nothing to rename.
+    primaryKey({
+      name: 'transactions_pkey',
+      columns: [table.ownerId, table.id],
+    }),
+    foreignKey({
+      name: 'transactions_owner_id_fkey',
+      columns: [table.ownerId],
+      foreignColumns: [authUsers.id],
+    }).onDelete('cascade'),
+    foreignKey({
+      name: 'transactions_property_id_fkey',
+      columns: [table.propertyId],
+      foreignColumns: [properties.id],
+    }).onDelete('cascade'),
+    check(
+      'transactions_description_check',
+      sql`length(btrim(${table.description})) > 0`,
+    ),
+    check(
+      'transactions_category_check',
+      sql`length(btrim(${table.category})) > 0`,
+    ),
+    check(
+      'transactions_type_check',
+      sql`${table.type} in ('income', 'expense')`,
+    ),
+    check('transactions_amount_check', sql`${table.amount} > 0`),
+    index('transactions_owner_id_date_idx').on(table.ownerId, table.date),
+    index('transactions_property_id_idx').on(table.propertyId),
   ],
 )

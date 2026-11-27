@@ -1,15 +1,43 @@
 // web/src/lib/api-client.ts
-// Hand-maintained client for the properties routes the app serves on its own
-// origin (`/api/properties`, `/api/properties/:id`). There is no generated
-// contract and no API host: the domain types here and the route handlers share
-// `#/lib/domain`, so a shape drift fails the type check.
+// Hand-maintained client for the routes the app serves on its own origin
+// (`/api/properties`, `/api/transactions` and their `/:id` items). There is no
+// generated contract and no API host: the domain types here and the route
+// handlers share `#/lib/domain`, so a shape drift fails the type check.
 
-import type { CreatePropertyRequest, Property } from '#/lib/domain'
+import type {
+  CreatePropertyRequest,
+  CreateTransactionRequest,
+  Property,
+  Transaction,
+} from '#/lib/domain'
 
 export type ApiEnvelope<T = unknown> = {
   message: string
   success: boolean
   data?: T
+}
+
+/**
+ * A rejected API call, keeping the HTTP status the envelope arrived with.
+ * The message stays the envelope's own voice (callers show it verbatim); the
+ * status is what lets a delete tell "not there" (404) from "failed".
+ */
+export class ApiError extends Error {
+  status: number
+
+  constructor(message: string, status: number) {
+    super(message)
+    this.name = 'ApiError'
+    this.status = status
+  }
+}
+
+/**
+ * A delete's 404 means the row is not there — the delete's own goal — so the
+ * ledger treats it as done. Every other rejection stays a failure.
+ */
+export function isAlreadyGone(error: unknown): boolean {
+  return error instanceof ApiError && error.status === 404
 }
 
 // The properties routes live on the app's own origin (web-app spec "Property
@@ -42,7 +70,7 @@ export const propertiesApi = {
     const response = await apiFetch('/api/properties')
     const result = await parseEnvelope<Property[]>(response)
     if (!result.success) {
-      throw new Error(result.message)
+      throw new ApiError(result.message, response.status)
     }
     return result.data ?? []
   },
@@ -55,7 +83,7 @@ export const propertiesApi = {
     })
     const result = await parseEnvelope<Property>(response)
     if (!result.success) {
-      throw new Error(result.message)
+      throw new ApiError(result.message, response.status)
     }
     if (!result.data) {
       throw new Error('No data returned from server')
@@ -69,7 +97,45 @@ export const propertiesApi = {
     })
     const result = await parseEnvelope(response)
     if (!result.success) {
-      throw new Error(result.message)
+      throw new ApiError(result.message, response.status)
+    }
+    return true
+  },
+}
+
+export const transactionsApi = {
+  async getAll(): Promise<Transaction[]> {
+    const response = await apiFetch('/api/transactions')
+    const result = await parseEnvelope<Transaction[]>(response)
+    if (!result.success) {
+      throw new ApiError(result.message, response.status)
+    }
+    return result.data ?? []
+  },
+
+  async create(transaction: CreateTransactionRequest): Promise<Transaction> {
+    const response = await apiFetch('/api/transactions', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(transaction),
+    })
+    const result = await parseEnvelope<Transaction>(response)
+    if (!result.success) {
+      throw new ApiError(result.message, response.status)
+    }
+    if (!result.data) {
+      throw new Error('No data returned from server')
+    }
+    return result.data
+  },
+
+  async remove(id: string): Promise<boolean> {
+    const response = await apiFetch(`/api/transactions/${id}`, {
+      method: 'DELETE',
+    })
+    const result = await parseEnvelope(response)
+    if (!result.success) {
+      throw new ApiError(result.message, response.status)
     }
     return true
   },
@@ -83,5 +149,13 @@ export const queryKeys = {
       [...queryKeys.properties.lists(), { filters }] as const,
     details: () => [...queryKeys.properties.all, 'detail'] as const,
     detail: (id: string) => [...queryKeys.properties.details(), id] as const,
+  },
+  transactions: {
+    all: ['transactions'] as const,
+    lists: () => [...queryKeys.transactions.all, 'list'] as const,
+    list: (filters: string) =>
+      [...queryKeys.transactions.lists(), { filters }] as const,
+    details: () => [...queryKeys.transactions.all, 'detail'] as const,
+    detail: (id: string) => [...queryKeys.transactions.details(), id] as const,
   },
 }

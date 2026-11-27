@@ -13,8 +13,8 @@
     "lint": "eslint",
     "db:generate": "drizzle-kit generate --config=drizzle.config.ts",
     "db:migrate": "node --experimental-strip-types scripts/migrate.ts",
-    "test:unit": "node --experimental-strip-types --test src/lib/*.test.ts src/lib/auth/*.test.ts src/lib/api/*.test.ts db/*.test.ts scripts/*.test.ts",
-    "test:integration": "node --experimental-strip-types --test src/lib/api/properties.integration.ts",
+    "test:unit": "node --experimental-strip-types --test src/lib/*.test.ts src/lib/auth/*.test.ts src/lib/api/*.test.ts src/transactions/*.test.ts db/*.test.ts scripts/*.test.ts",
+    "test:integration": "node --experimental-strip-types --test src/lib/api/properties.integration.ts src/lib/api/transactions.integration.ts",
     "format": "prettier --write . && eslint --fix",
     "check": "prettier --check ."
   },

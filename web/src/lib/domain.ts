@@ -45,3 +45,34 @@ export type CreatePropertyRequest = {
   units?: number
   isActive?: boolean
 }
+
+/**
+ * The wire ledger entry: the fields the `/api/transactions` routes return.
+ * Owner is absent in every convention, and the amount is a JSON number whose
+ * scale fits `numeric(12,2)`.
+ */
+export type Transaction = {
+  id: string
+  propertyId: string
+  date: string
+  description: string
+  category: string
+  type: TransactionType
+  amount: number
+  createdAt: string
+}
+
+/**
+ * The POST body `/api/transactions` accepts. The owner is never read from it;
+ * an `id` is honoured only when it is a UUID, which is how ledger restore stays
+ * idempotent.
+ */
+export type CreateTransactionRequest = {
+  id?: string
+  propertyId: string
+  date: string
+  description: string
+  category: string
+  type: TransactionType
+  amount: number
+}

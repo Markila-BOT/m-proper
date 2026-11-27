@@ -22,7 +22,9 @@ import { Route as AuthenticatedReportsRouteImport } from './routes/_authenticate
 import { Route as AuthenticatedTransactionsRouteImport } from './routes/_authenticated.transactions'
 import { Route as ApiHealthRouteImport } from './routes/api/health'
 import { Route as ApiPropertiesRouteImport } from './routes/api/properties'
+import { Route as ApiTransactionsRouteImport } from './routes/api/transactions'
 import { Route as ApiPropertiesIdRouteImport } from './routes/api/properties.$id'
+import { Route as ApiTransactionsIdRouteImport } from './routes/api/transactions.$id'
 
 const AuthenticatedRoute = AuthenticatedRouteImport.update({
   id: '/_authenticated',
@@ -89,10 +91,20 @@ const ApiPropertiesRoute = ApiPropertiesRouteImport.update({
   path: '/api/properties',
   getParentRoute: () => rootRouteImport,
 } as any)
+const ApiTransactionsRoute = ApiTransactionsRouteImport.update({
+  id: '/api/transactions',
+  path: '/api/transactions',
+  getParentRoute: () => rootRouteImport,
+} as any)
 const ApiPropertiesIdRoute = ApiPropertiesIdRouteImport.update({
   id: '/$id',
   path: '/$id',
   getParentRoute: () => ApiPropertiesRoute,
+} as any)
+const ApiTransactionsIdRoute = ApiTransactionsIdRouteImport.update({
+  id: '/$id',
+  path: '/$id',
+  getParentRoute: () => ApiTransactionsRoute,
 } as any)
 
 export interface FileRoutesByFullPath {
@@ -108,7 +120,9 @@ export interface FileRoutesByFullPath {
   '/transactions': typeof AuthenticatedTransactionsRoute
   '/api/health': typeof ApiHealthRoute
   '/api/properties': typeof ApiPropertiesRouteWithChildren
+  '/api/transactions': typeof ApiTransactionsRouteWithChildren
   '/api/properties/$id': typeof ApiPropertiesIdRoute
+  '/api/transactions/$id': typeof ApiTransactionsIdRoute
 }
 export interface FileRoutesByTo {
   '/confirm': typeof ConfirmRoute
@@ -122,8 +136,10 @@ export interface FileRoutesByTo {
   '/transactions': typeof AuthenticatedTransactionsRoute
   '/api/health': typeof ApiHealthRoute
   '/api/properties': typeof ApiPropertiesRouteWithChildren
+  '/api/transactions': typeof ApiTransactionsRouteWithChildren
   '/': typeof AuthenticatedIndexRoute
   '/api/properties/$id': typeof ApiPropertiesIdRoute
+  '/api/transactions/$id': typeof ApiTransactionsIdRoute
 }
 export interface FileRoutesById {
   __root__: typeof rootRouteImport
@@ -139,8 +155,10 @@ export interface FileRoutesById {
   '/_authenticated/transactions': typeof AuthenticatedTransactionsRoute
   '/api/health': typeof ApiHealthRoute
   '/api/properties': typeof ApiPropertiesRouteWithChildren
+  '/api/transactions': typeof ApiTransactionsRouteWithChildren
   '/_authenticated/': typeof AuthenticatedIndexRoute
   '/api/properties/$id': typeof ApiPropertiesIdRoute
+  '/api/transactions/$id': typeof ApiTransactionsIdRoute
 }
 export interface FileRouteTypes {
   fileRoutesByFullPath: FileRoutesByFullPath
@@ -157,7 +175,9 @@ export interface FileRouteTypes {
     | '/transactions'
     | '/api/health'
     | '/api/properties'
+    | '/api/transactions'
     | '/api/properties/$id'
+    | '/api/transactions/$id'
   fileRoutesByTo: FileRoutesByTo
   to:
     | '/confirm'
@@ -171,8 +191,10 @@ export interface FileRouteTypes {
     | '/transactions'
     | '/api/health'
     | '/api/properties'
+    | '/api/transactions'
     | '/'
     | '/api/properties/$id'
+    | '/api/transactions/$id'
   id:
     | '__root__'
     | '/_authenticated'
@@ -187,8 +209,10 @@ export interface FileRouteTypes {
     | '/_authenticated/transactions'
     | '/api/health'
     | '/api/properties'
+    | '/api/transactions'
     | '/_authenticated/'
     | '/api/properties/$id'
+    | '/api/transactions/$id'
   fileRoutesById: FileRoutesById
 }
 export interface RootRouteChildren {
@@ -200,6 +224,7 @@ export interface RootRouteChildren {
   SignUpRoute: typeof SignUpRoute
   ApiHealthRoute: typeof ApiHealthRoute
   ApiPropertiesRoute: typeof ApiPropertiesRouteWithChildren
+  ApiTransactionsRoute: typeof ApiTransactionsRouteWithChildren
 }
 
 declare module '@tanstack/react-router' {
@@ -295,12 +320,26 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof ApiPropertiesRouteImport
       parentRoute: typeof rootRouteImport
     }
+    '/api/transactions': {
+      id: '/api/transactions'
+      path: '/api/transactions'
+      fullPath: '/api/transactions'
+      preLoaderRoute: typeof ApiTransactionsRouteImport
+      parentRoute: typeof rootRouteImport
+    }
     '/api/properties/$id': {
       id: '/api/properties/$id'
       path: '/$id'
       fullPath: '/api/properties/$id'
       preLoaderRoute: typeof ApiPropertiesIdRouteImport
       parentRoute: typeof ApiPropertiesRoute
+    }
+    '/api/transactions/$id': {
+      id: '/api/transactions/$id'
+      path: '/$id'
+      fullPath: '/api/transactions/$id'
+      preLoaderRoute: typeof ApiTransactionsIdRouteImport
+      parentRoute: typeof ApiTransactionsRoute
     }
   }
 }
@@ -337,6 +376,18 @@ const ApiPropertiesRouteWithChildren = ApiPropertiesRoute._addFileChildren(
   ApiPropertiesRouteChildren,
 )
 
+interface ApiTransactionsRouteChildren {
+  ApiTransactionsIdRoute: typeof ApiTransactionsIdRoute
+}
+
+const ApiTransactionsRouteChildren: ApiTransactionsRouteChildren = {
+  ApiTransactionsIdRoute: ApiTransactionsIdRoute,
+}
+
+const ApiTransactionsRouteWithChildren = ApiTransactionsRoute._addFileChildren(
+  ApiTransactionsRouteChildren,
+)
+
 const rootRouteChildren: RootRouteChildren = {
   AuthenticatedRoute: AuthenticatedRouteWithChildren,
   ConfirmRoute: ConfirmRoute,
@@ -346,6 +397,7 @@ const rootRouteChildren: RootRouteChildren = {
   SignUpRoute: SignUpRoute,
   ApiHealthRoute: ApiHealthRoute,
   ApiPropertiesRoute: ApiPropertiesRouteWithChildren,
+  ApiTransactionsRoute: ApiTransactionsRouteWithChildren,
 }
 export const routeTree = rootRouteImport
   ._addFileChildren(rootRouteChildren)
