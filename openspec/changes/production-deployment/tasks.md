@@ -88,10 +88,10 @@
 
 ## 10. Completion
 
-- [ ] 10.1 Run the full release gate locally: lint, typecheck, unit tests, build, spec lint, and `test:specs`
+- [x] 10.1 Run the full release gate locally: lint, typecheck, unit tests, build, spec lint, and `test:specs`
 - [ ] 10.2 Run the deployment check against the production declaration and environment, including the free-plan and session-pooler rules
-- [ ] 10.3 Run `openspec validate production-deployment --strict` and resolve errors (the fenced-Gherkin warnings are the validator's known style notices)
-- [ ] 10.4 Confirm no pending or undefined step remains in the change-scoped suite
+- [x] 10.3 Run `openspec validate production-deployment --strict` and resolve errors (the fenced-Gherkin warnings are the validator's known style notices)
+- [x] 10.4 Confirm no pending or undefined step remains in the change-scoped suite
 - [ ] 10.5 Confirm the proposal's Definition of Done, including the exercised rollback and the decommission evidence
 - [ ] 10.6 Summarize archive readiness and ask for the merge and archive decision
 
