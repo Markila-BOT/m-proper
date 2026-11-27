@@ -18,7 +18,7 @@
 
 - [x] 4.1 Replace the local transactions store with the API client and query hooks: fetch on mount, window focus, and after mutations; map `propertyId` to the existing property id; keep the two-decimal peso amount
 - [x] 4.2 Add the create/delete/restore mutations with pending states; reuse the id on retry; treat a 404 delete as already gone
-- [ ] 4.3 Run the build and type checks; commit
+- [x] 4.3 Run the build and type checks; commit
 
 ## 5. Ledger UI and the legacy retirement
 
@@ -33,10 +33,10 @@
 - [x] 6.1 Seed and read the ledger through the API as the test identity; use the second seeded owner for isolation; clean up by list-and-delete
 - [x] 6.2 Exempt the legacy-notice scenarios to seed and clear the old key; retire local-ledger seeding elsewhere
 - [x] 6.3 Add the new scenarios (CRUD, validation, isolation, restore, the in-memory undo, the unreachable states, the cascade, the legacy discard) — red, then green
-- [ ] 6.4 Run the full suite: existing plus new, zero pending or undefined, no stranded entries or legacy keys
+- [x] 6.4 Run the full suite: existing plus new, zero pending or undefined, no stranded entries or legacy keys
 
 ## 7. Completion
 
-- [ ] 7.1 Run `pnpm --filter web build`, `npx tsc --noEmit`, `npx eslint src db scripts`, `npx prettier --check src db scripts`, `pnpm --filter web test:unit`, and `pnpm --filter web test:integration`
-- [ ] 7.2 Record the server ledger, the legacy retirement, and the online-only rule in `web/DESIGN.md`; confirm the ADRs and glossary are current
-- [ ] 7.3 Run `openspec validate server-transactions` and resolve errors (the fenced-gherkin warnings are the validator's known style notices)
+- [x] 7.1 Run `pnpm --filter web build`, `npx tsc --noEmit`, `npx eslint src db scripts`, `npx prettier --check src db scripts`, `pnpm --filter web test:unit`, and `pnpm --filter web test:integration`
+- [x] 7.2 Record the server ledger, the legacy retirement, and the online-only rule in `web/DESIGN.md`; confirm the ADRs and glossary are current
+- [x] 7.3 Run `openspec validate server-transactions` and resolve errors (the fenced-gherkin warnings are the validator's known style notices)
