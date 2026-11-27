@@ -5,7 +5,7 @@
 - [x] 0.1 `fullstack-tanstack` is archived (commit `aa6a2d6`); confirm `deployable-artifact` and the updated auth and web specs are in `openspec/specs/`
 - [x] 0.2 Confirm the Vercel team is on Hobby and the Supabase organization is on Free; record the two-active-project limit, the inactivity-pause rule, and the no-automated-backup rule
 - [ ] 0.3 Confirm an authenticated operator is available for Vercel and Supabase provisioning; confirm the Hobby team can deploy the private `Markila-BOT/m-proper` repository; confirm no credentials are in the repository
-- [ ] 0.4 Record the origin Vercel assigns to the project (expected `https://m-proper.vercel.app`) and the production Supabase project reference
+- [x] 0.4 Recorded the assigned origin `https://m-proper.vercel.app` and the production Supabase reference `pnqralkbpiieguxnsagb`; the live `/api/health` answers 200
 
 ## 1. Acceptance tests first (senior-qa)
 
