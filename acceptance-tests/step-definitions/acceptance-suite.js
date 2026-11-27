@@ -20,6 +20,7 @@ const {
   REPO_ROOT,
   state,
   delay,
+  isProbeName,
   probeTcpPort,
   runCommand,
   registerPostTeardownCheck,
@@ -31,11 +32,14 @@ const {
 } = require("../support/cucumber-messages");
 const {
   removeScenarioSmokeRows,
+  removeScenarioTransactions,
   clearScenarioBrowserState,
 } = require("../support/cleanup");
 const { acceptanceEnv } = require("../support/env");
 const authState = require("../support/auth-state");
 const identities = require("../support/identities");
+const api = require("../support/api-client");
+const { assertTransactionRow } = require("../support/api-shapes");
 const { requirePage } = require("../pages/browser");
 const signInPage = require("../pages/sign-in");
 const shell = require("../pages/app-shell");
@@ -164,8 +168,7 @@ When("the landlord runs the single test command", async function () {
         ...process.env,
         // The child inherits this run's composition scope: under
         // HARNESS_SCOPE=specs (the `test:specs` profile) it must execute the
-        // main specs too, not reintroduce the active deltas the parent left
-        // out.
+        // main specs too, not reintroduce the active deltas the parent left out.
         HARNESS_SCOPE: requestedScope(),
         HARNESS_WEB_PORT: String(childPorts.web),
       },
@@ -792,12 +795,16 @@ Given(
         '(scenario "One command runs every committed behavior" runs first)',
     );
     // One of these is added by an active change, so match by name across the
-    // effective spec rather than by the main spec's file.
+    // effective spec rather than by the main spec's file. The main spec's
+    // "Transactions survive reload" is superseded by server-transactions
+    // (the ledger moved to the server), so its replacement — the ledger
+    // listing the owner's entries after a reload — is the browser scenario
+    // the child run must have executed.
     this.browserScenarioNames = [
       "View properties from API",
       "Create property from UI",
       "Delete property from UI",
-      "Transactions survive reload",
+      "The ledger lists the owner's entries after a reload",
       "Same-origin calls need no configured host",
     ];
     for (const name of this.browserScenarioNames) {
@@ -1510,6 +1517,328 @@ Then("no landlord's entries survive the run", async function () {
 });
 
 // ---------------------------------------------------------------------------
+// The ledger scenarios use the server (server-transactions)
+// ---------------------------------------------------------------------------
+//
+// The acceptance-suite delta states the policy this harness follows:
+//   - ledger entries are created and read through the API as the seeded
+//     test identity, never through browser storage;
+//   - cleanup lists and deletes the probe rows, and the second owner's
+//     entries are untouched;
+//   - the legacy-notice scenarios are the only ones that seed the retired
+//     browser key, and they clear it themselves — the After sweep still
+//     runs for them and names any survivor.
+//
+// Each scenario below proves one clause with the same helpers the suite
+// actually uses (the World's API seeding, `removeScenarioTransactions`,
+// the exempt legacy writer, and `clearScenarioBrowserState`).
+
+Given("the acceptance suite starts with its seeded test identity", async function () {
+  const primary = identities.identityFor("primary");
+  assert.ok(state.auth, "the suite must have signed its primary owner in during BeforeAll");
+  assert.strictEqual(
+    state.auth.primaryUserId,
+    primary.userId,
+    "the signed-in session must be the seeded primary owner",
+  );
+  assert.strictEqual(
+    authState.signInCount({ origin: authState.originOf(state.webBaseUrl), identity: "primary" }),
+    1,
+    "the seeded identity signs in once per origin; every scenario reuses that session",
+  );
+  this.seededIdentity = primary;
+
+  // A property the identity owns, so the entries have a real owner-visible
+  // home. The After hook deletes it.
+  const property = await this.postProbeProperty({
+    address: "Acceptance Probe Way Ledger API Seed",
+  });
+  assert.ok(
+    property.status === 201 && property.body && property.body.data && property.body.data.id,
+    `arrangement failed: the seeded owner's property was not created (${property.status})`,
+  );
+  this.apiSeedProperty = property.body.data;
+});
+
+When("a ledger scenario needs entries", async function () {
+  // The World's API seeding path: a cookie session, a POST per entry, and
+  // the rows registered for the After hook's list-and-delete cleanup.
+  this.apiSeedEntries = [];
+  for (const overrides of [
+    { date: "2026-06-01", amount: 780.5, type: "income", category: "Rental Income" },
+    { date: "2026-06-04", amount: 45.75, type: "expense", category: "Utilities" },
+  ]) {
+    const created = await this.postProbeTransaction({
+      propertyId: this.apiSeedProperty.id,
+      ...overrides,
+    });
+    assert.ok(
+      created.status === 201 && created.body && created.body.data && created.body.data.id,
+      `the ledger scenario's entry was not created through the API (${created.status})`,
+    );
+    this.apiSeedEntries.push(assertTransactionRow(created.body.data, { label: "API-seeded entry" }));
+  }
+});
+
+Then("it creates them through the API as that owner", async function () {
+  // The rows are read back through the seeded owner's own session...
+  const own = await this.fetchTransactionsListQuiet();
+  const ownRows = own.body && Array.isArray(own.body.data) ? own.body.data : [];
+  for (const entry of this.apiSeedEntries) {
+    assert.ok(
+      ownRows.some((row) => row.id === entry.id),
+      `the entry ${entry.id} must be listed for the seeded owner who created it`,
+    );
+  }
+
+  // ...and not for the second owner: the create ran as the seeded identity,
+  // not as a suite-wide back door.
+  const secondSubject = await this.seededSubject("second");
+  const second = await this.fetchTransactionsListQuiet(secondSubject);
+  const secondRows = second.body && Array.isArray(second.body.data) ? second.body.data : [];
+  for (const entry of this.apiSeedEntries) {
+    assert.ok(
+      !secondRows.some((row) => row.id === entry.id),
+      `the second owner must not see the primary owner's seeded entry ${entry.id}`,
+    );
+  }
+
+  // The ledger step definitions never write the retired browser key: the
+  // local-ledger seeding (and its cleanup) is retired for these scenarios.
+  const ledgerSteps = fs.readFileSync(
+    path.join(HARNESS_DIR, "step-definitions", "transactions.js"),
+    "utf8",
+  );
+  for (const writer of ["seedTransactions(", "seedLegacyLedger(", "ledger-transactions"]) {
+    assert.ok(
+      !ledgerSteps.includes(writer),
+      `the ledger scenarios must seed through the API, but transactions.js still names "${writer}"`,
+    );
+  }
+  console.log(
+    `[self] ${this.apiSeedEntries.length} ledger entries were seeded and read through the API as ${this.seededIdentity.email}`,
+  );
+});
+
+Then("the ledger reads them from the server", async function () {
+  const page = requirePage(this);
+  await shell.open(page);
+  await ledgerView.open(page);
+  for (const entry of this.apiSeedEntries) {
+    await ledgerView.expectTransactionVisible(page, entry);
+  }
+  assert.strictEqual(
+    await ledgerView.storedTransactions(page),
+    null,
+    "the ledger must read the entries from the server, never from browser storage",
+  );
+  assert.deepStrictEqual(
+    await ledgerView.storedTransactionKeys(page),
+    [],
+    "no ledger key may exist for an API-seeded scenario",
+  );
+  console.log("[self] the ledger displayed the API-seeded rows with no browser ledger key present");
+});
+
+Given("a ledger scenario created probe entries", async function () {
+  const property = await this.postProbeProperty({
+    address: "Acceptance Probe Way Ledger Cleanup",
+  });
+  assert.ok(
+    property.status === 201 && property.body && property.body.data && property.body.data.id,
+    `arrangement failed: the probe property was not created (${property.status})`,
+  );
+  this.cleanupProperty = property.body.data;
+  this.cleanupProbeEntries = [];
+  for (const overrides of [
+    { date: "2026-06-10", amount: 500, type: "income", category: "Rental Income" },
+    { date: "2026-06-11", amount: 25.25, type: "expense", category: "Utilities" },
+  ]) {
+    const created = await this.postProbeTransaction({
+      propertyId: this.cleanupProperty.id,
+      ...overrides,
+    });
+    assert.ok(
+      created.status === 201 && created.body && created.body.data && created.body.data.id,
+      `arrangement failed: a probe entry was not created (${created.status})`,
+    );
+    this.cleanupProbeEntries.push(created.body.data);
+  }
+
+  // The second owner's own row, created outside the World so the scenario's
+  // cleanup has no record of it: the sweep only ever removes probe-stamped
+  // rows in the ledgers it visits, so this row is the contrast.
+  const secondProperty = await this.postProbePropertyAs("second", {
+    address: "Acceptance Probe Way Ledger Cleanup Other",
+  });
+  assert.ok(
+    secondProperty.status === 201 &&
+      secondProperty.body &&
+      secondProperty.body.data &&
+      secondProperty.body.data.id,
+    `arrangement failed: the second owner's property was not created (${secondProperty.status})`,
+  );
+  this.secondOwnerSubject = await this.seededSubject("second");
+  const secondRow = await api.postTransaction(
+    {
+      propertyId: secondProperty.body.data.id,
+      date: "2026-06-12",
+      description: `Second owner ledger line ${Date.now()}`,
+      category: "Rental Income",
+      type: "income",
+      amount: 640.25,
+    },
+    this.secondOwnerSubject,
+  );
+  assert.ok(
+    secondRow.status === 201 && secondRow.body && secondRow.body.data && secondRow.body.data.id,
+    `arrangement failed: the second owner's row was not created (${secondRow.status})`,
+  );
+  this.secondOwnerFixture = assertTransactionRow(secondRow.body.data, {
+    label: "the second owner's row",
+  });
+
+  // This scenario read the second owner's ledger, so the cleanup will visit
+  // it — and must still leave the non-probe row alone.
+  this.noteLedgerSubject(this.secondOwnerSubject);
+  const second = await this.fetchTransactionsListQuiet(this.secondOwnerSubject);
+  const secondRows = second.body && Array.isArray(second.body.data) ? second.body.data : [];
+  this.secondOwnerBeforeIds = secondRows.map((row) => row.id).sort();
+  assert.ok(
+    this.secondOwnerBeforeIds.includes(this.secondOwnerFixture.id),
+    "the second owner's row must be present before the cleanup runs",
+  );
+});
+
+Then("its probe entries are deleted", async function () {
+  // The helper the After hook runs when the scenario finishes.
+  await removeScenarioTransactions(this);
+
+  const list = await this.fetchTransactionsListQuiet();
+  const rows = list.body && Array.isArray(list.body.data) ? list.body.data : [];
+  const probeRows = rows.filter(
+    (row) => typeof row.description === "string" && isProbeName(row.description),
+  );
+  assert.deepStrictEqual(
+    probeRows,
+    [],
+    `the cleanup must leave no probe ledger row behind, found: ${probeRows
+      .map((row) => row.description)
+      .join(", ")}`,
+  );
+  for (const entry of this.cleanupProbeEntries) {
+    assert.ok(
+      !rows.some((row) => row.id === entry.id),
+      `the probe entry ${entry.id} must be deleted by the cleanup`,
+    );
+  }
+  console.log("[self] the ledger cleanup deleted every probe row by listing and deleting");
+});
+
+Then("the second owner's entries are untouched", async function () {
+  try {
+    const list = await this.fetchTransactionsListQuiet(this.secondOwnerSubject);
+    const rows = list.body && Array.isArray(list.body.data) ? list.body.data : [];
+
+    const surviving = rows.find((row) => row.id === this.secondOwnerFixture.id);
+    assert.ok(
+      surviving,
+      `the second owner's row ${this.secondOwnerFixture.id} must survive the primary owner's cleanup`,
+    );
+    assert.strictEqual(surviving.description, this.secondOwnerFixture.description);
+    assert.strictEqual(surviving.amount, this.secondOwnerFixture.amount);
+    assert.deepStrictEqual(
+      rows.map((row) => row.id).sort(),
+      this.secondOwnerBeforeIds,
+      "the second owner's ledger must be exactly as it was",
+    );
+  } finally {
+    // The fixture was never the suite's to keep: register it for the After
+    // hook so it is removed with the scenario's other rows.
+    this.createdTransactions.push({
+      id: this.secondOwnerFixture.id,
+      subject: this.secondOwnerSubject,
+    });
+  }
+});
+
+Given("a legacy-ledger scenario runs", async function () {
+  // The exemption the legacy-notice scenarios hold: they may seed the
+  // retired key, and they clear it themselves.
+  this.legacyLedgerExempt = true;
+  const page = requirePage(this);
+  await shell.open(page);
+  const stamp = Date.now();
+  this.acceptanceLegacyEntries = [
+    {
+      id: `probe-legacy-policy-${stamp}`,
+      date: "2026-08-01",
+      description: "Old ledger policy probe",
+      category: "Rental Income",
+      type: "income",
+      amount: 300,
+      property: `probe-property-${stamp}`,
+    },
+  ];
+});
+
+Then("it seeds the old browser key", async function () {
+  const page = requirePage(this);
+
+  // The exemption is narrow: the writer refuses a scenario that has not
+  // declared itself a legacy-notice scenario.
+  await assert.rejects(
+    () => ledgerView.seedLegacyLedger(page, this.acceptanceLegacyEntries, { exempt: false }),
+    /legacy-notice/,
+    "the old key may only be seeded by an exempt legacy-notice scenario",
+  );
+
+  await ledgerView.seedLegacyLedger(page, this.acceptanceLegacyEntries, {
+    exempt: this.legacyLedgerExempt,
+  });
+  assert.deepStrictEqual(
+    await ledgerView.storedTransactions(page),
+    this.acceptanceLegacyEntries,
+    "the exempt scenario must be able to seed the old browser key",
+  );
+
+  // Seeding it never imports it.
+  await ledgerView.open(page);
+  await ledgerView.expectLegacyNotice(page, "readable");
+  const rows = await this.fetchTransactionsListQuiet();
+  const serverRows = rows.body && Array.isArray(rows.body.data) ? rows.body.data : [];
+  for (const entry of this.acceptanceLegacyEntries) {
+    assert.ok(
+      !serverRows.some((row) => row.description === entry.description),
+      "the old browser entry must never reach the server ledger",
+    );
+  }
+  console.log("[self] the exempt legacy scenario seeded the retired key; nothing was imported");
+});
+
+Then("it clears the key when the scenario finishes", async function () {
+  const page = requirePage(this);
+
+  // The scenario's own clear: the explicit discard, through the notice.
+  await ledgerView.discardLegacyLedger(page, { readable: true });
+  assert.strictEqual(
+    await ledgerView.storedTransactions(page),
+    null,
+    "the legacy-notice scenario must clear the old key itself",
+  );
+
+  // And the After sweep still runs: it finds nothing left to remove and
+  // names no survivor. The exemption never weakens it.
+  const sweep = await clearScenarioBrowserState(this);
+  assert.deepStrictEqual(
+    sweep.removed.filter((key) => key === ledgerView.STORAGE_KEY),
+    [],
+    "the sweep must find the old key already cleared by the scenario",
+  );
+  assert.deepStrictEqual(sweep.remaining, [], "the sweep must still leave no ledger key behind");
+  console.log("[self] the legacy scenario cleared its own key; the storage sweep found nothing left");
+});
+
 // The main-spec profile the release gate runs
 // ---------------------------------------------------------------------------
 //

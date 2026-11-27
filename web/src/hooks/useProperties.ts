@@ -40,6 +40,9 @@ export const useDeleteProperty = () => {
     mutationFn: (id: string) => propertiesApi.delete(id),
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: queryKeys.properties.all })
+      // The property's ledger entries are deleted with it by the database's
+      // cascade (design §7), so the ledger must reload its owner set too.
+      queryClient.invalidateQueries({ queryKey: queryKeys.transactions.all })
     },
     onError: (error: Error) => {
       console.error('Failed to delete property:', error)

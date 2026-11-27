@@ -24,7 +24,7 @@
 // table holds its minimum print width and slides inside its ruled region
 // when the window is narrower, as it does below sm with the date column
 // frozen at the left edge.
-import { useEffect, useMemo, useRef, useState } from 'react'
+import { Fragment, useEffect, useMemo, useRef, useState } from 'react'
 import { FiTrash2 } from 'react-icons/fi'
 import {
   createSortedRowModel,
@@ -40,8 +40,11 @@ import type { Transaction } from '../types/transactions'
 import type { Property } from '../types/properties'
 import { TRANSACTION_TYPE } from '#/lib/domain'
 import { runningBalance } from '../transactions'
+import { ledgerSurface } from '../transactions/ledgerStatus'
 import { formatDate, formatMoney } from '#/lib/format'
 import { useMediaQuery } from '../hooks/useMediaQuery'
+import { UnreachableState } from './UnreachableState'
+import { Skeleton } from './ui/skeleton'
 
 type LedgerColumnMeta = {
   label: string
@@ -78,11 +81,25 @@ type TransactionListProps = {
   // The slice the page displays — the property scope plus the view's
   // interactive filters.
   transactions: Transaction[]
-  // The whole record, every entry the browser holds: the book the rail
+  // The whole record, every entry the server returned: the book the rail
   // audits regardless of what the page displays.
   bookTransactions: Transaction[]
   properties: Property[]
   onDeleteTransaction: (id: string) => void
+  // The fetch's own condition and its retry: a load in flight and an
+  // unreachable server are surfaces of the sheet, never a blank page.
+  isLoading?: boolean
+  isUnreachable?: boolean
+  onRetry?: () => void
+  // The row a delete failed on, and the failure's name. The row stays in
+  // the book; the error prints beneath it, inline.
+  deleteFailure?: DeleteFailure | null
+}
+
+// The failed delete's own record: which row, and what to say about it.
+export type DeleteFailure = {
+  transactionId: string
+  message: string
 }
 
 export default function TransactionList({
@@ -90,6 +107,10 @@ export default function TransactionList({
   bookTransactions,
   properties,
   onDeleteTransaction,
+  isLoading = false,
+  isUnreachable = false,
+  onRetry,
+  deleteFailure = null,
 }: TransactionListProps) {
   // The ledger opens chronological — the passbook's own order. Sorting
   // removal is off, so the display order is always an explicit sort:
@@ -285,7 +306,56 @@ export default function TransactionList({
       ? null
       : (transactions.find((t) => t.id === confirmingId) ?? null)
 
-  if (transactions.length === 0) {
+  // What the sheet prints: a load in flight, an unreachable server, a
+  // filter that hid every row, a book with nothing in it, or the rows.
+  const surface = ledgerSurface({
+    isLoading,
+    hasError: isUnreachable,
+    displayedCount: transactions.length,
+    bookCount: bookTransactions.length,
+  })
+
+  // A failed fetch names the failure and offers the retry — never the
+  // blank page, which would claim the owner has no entries.
+  if (surface === 'unreachable') {
+    return (
+      <div className="rule-totals rule-hairline py-4">
+        <UnreachableState surface="transactions" onRetry={onRetry} />
+      </div>
+    )
+  }
+
+  // A load in flight holds the page's ruled shape with print-wash blocks,
+  // so loading is distinguishable from an empty book at a glance.
+  if (surface === 'loading') {
+    return (
+      <div aria-busy="true" aria-label="Loading the ledger">
+        <p className="pb-2 font-sans text-caption font-semibold uppercase tracking-[0.14em] text-ink-soft">
+          Loading the ledger…
+        </p>
+        <div className="relative overflow-x-auto">
+          <div className="w-full min-w-[55rem]">
+            {[0, 1, 2].map((index) => (
+              <div
+                key={index}
+                aria-hidden="true"
+                className="flex items-center gap-3 border-b border-rule px-3 py-2.5"
+              >
+                <Skeleton className="h-4 w-20" />
+                <Skeleton className="h-4 w-56" />
+                <Skeleton className="ml-auto h-4 w-20" />
+                <Skeleton className="h-4 w-20" />
+                <Skeleton className="h-4 w-20" />
+                <Skeleton className="h-4 w-20" />
+              </div>
+            ))}
+          </div>
+        </div>
+      </div>
+    )
+  }
+
+  if (surface === 'empty' || surface === 'no-matches') {
     // Pre-mount, the region stays quiet (see isLedgerMounted above): the
     // book's absence is the live snapshot's claim to make.
     if (!isLedgerMounted) return null
@@ -293,7 +363,7 @@ export default function TransactionList({
     // If the book holds entries, the filters (or the property scope) hid
     // them: say so and name the way back. Only a book with nothing in it
     // is a blank page inviting the first line.
-    if (bookTransactions.length > 0) {
+    if (surface === 'no-matches') {
       return (
         <div className="rule-totals rule-hairline py-4">
           <p className="font-mono text-ledger text-ink">No matches</p>
@@ -451,114 +521,144 @@ export default function TransactionList({
               const isConfirming = confirmingId === transaction.id
               const isLastBeforeTfoot =
                 index === lastEntryIndex && blankLineCount === 0
-              const bottom = rowBottom(isLastBeforeTfoot)
+              // A failed delete keeps its row in the book and prints the
+              // failure directly beneath it; the row above hands the double
+              // closing rule down to the error line.
+              const failureHere =
+                deleteFailure?.transactionId === transaction.id
+                  ? deleteFailure
+                  : null
+              const bottom = rowBottom(
+                isLastBeforeTfoot && failureHere === null,
+              )
               const propertyName =
                 propertyNames.get(transaction.property) ?? 'Unknown Property'
 
               return (
-                <tr
-                  key={row.id}
-                  className={`group/row ${
-                    printedIds.has(transaction.id) ? 'ledger-line-printed' : ''
-                  }`}
-                >
-                  <td
-                    className={`w-[7.5rem] px-3 py-2.5 font-mono text-ledger text-ink-soft tabular-nums ${frozenDateCell} ${bottom}`}
+                <Fragment key={row.id}>
+                  <tr
+                    className={`group/row ${
+                      printedIds.has(transaction.id)
+                        ? 'ledger-line-printed'
+                        : ''
+                    }`}
                   >
-                    {formatDate(transaction.date)}
-                  </td>
-                  {/* The reading column: it takes the width the fixed
+                    <td
+                      className={`w-[7.5rem] px-3 py-2.5 font-mono text-ledger text-ink-soft tabular-nums ${frozenDateCell} ${bottom}`}
+                    >
+                      {formatDate(transaction.date)}
+                    </td>
+                    {/* The reading column: it takes the width the fixed
                       budget leaves, truncates under pressure, and the
                       title carries the whole line — a wrapped description
                       would break the page's one-line rhythm. */}
-                  <td
-                    title={transaction.description}
-                    className={`truncate px-3 py-2.5 font-mono text-ledger font-medium text-ink ${bottom}`}
-                  >
-                    <span>{transaction.description}</span>
-                  </td>
-                  <td
-                    title={transaction.category}
-                    className={`w-[7.5rem] truncate px-3 py-2.5 font-mono text-[12.5px] text-ink-soft ${bottom}`}
-                  >
-                    {transaction.category}
-                  </td>
-                  <td
-                    title={propertyName}
-                    className={`w-[7.5rem] truncate px-3 py-2.5 font-mono text-[12.5px] text-ink-soft ${bottom}`}
-                  >
-                    {propertyName}
-                  </td>
-                  <td
-                    className={`w-[7.5rem] border-l border-rule px-3 py-2.5 text-right font-mono text-ledger font-semibold tabular-nums ${
-                      isIncome ? 'text-print' : 'text-ink'
-                    } ${bottom}`}
-                  >
-                    {isIncome
-                      ? `+${formatMoney(transaction.amount)}`
-                      : formatMoney(-transaction.amount)}
-                  </td>
-                  <td
-                    className={`w-[8rem] border-l border-rule bg-print-wash px-3 py-2.5 text-right font-mono text-ledger font-semibold text-ink tabular-nums ${bottom}`}
-                  >
-                    {formatMoney(balanceById.get(transaction.id) ?? 0)}
-                  </td>
-                  {/* The reserved trailing cell — the page's margin. The
+                    <td
+                      title={transaction.description}
+                      className={`truncate px-3 py-2.5 font-mono text-ledger font-medium text-ink ${bottom}`}
+                    >
+                      <span>{transaction.description}</span>
+                    </td>
+                    <td
+                      title={transaction.category}
+                      className={`w-[7.5rem] truncate px-3 py-2.5 font-mono text-[12.5px] text-ink-soft ${bottom}`}
+                    >
+                      {transaction.category}
+                    </td>
+                    <td
+                      title={propertyName}
+                      className={`w-[7.5rem] truncate px-3 py-2.5 font-mono text-[12.5px] text-ink-soft ${bottom}`}
+                    >
+                      {propertyName}
+                    </td>
+                    <td
+                      className={`w-[7.5rem] border-l border-rule px-3 py-2.5 text-right font-mono text-ledger font-semibold tabular-nums ${
+                        isIncome ? 'text-print' : 'text-ink'
+                      } ${bottom}`}
+                    >
+                      {isIncome
+                        ? `+${formatMoney(transaction.amount)}`
+                        : formatMoney(-transaction.amount)}
+                    </td>
+                    <td
+                      className={`w-[8rem] border-l border-rule bg-print-wash px-3 py-2.5 text-right font-mono text-ledger font-semibold text-ink tabular-nums ${bottom}`}
+                    >
+                      {formatMoney(balanceById.get(transaction.id) ?? 0)}
+                    </td>
+                    {/* The reserved trailing cell — the page's margin. The
                       delete control prints there and only there; hover,
                       keyboard focus, touch, or an open confirm reveal it.
                       The row itself stays one line at print density. */}
-                  <td className={`relative w-[2.75rem] ${bottom}`}>
-                    <button
-                      ref={(el) => {
-                        if (el) deleteControlRefs.current.set(row.id, el)
-                        else deleteControlRefs.current.delete(row.id)
-                      }}
-                      type="button"
-                      title="Delete entry"
-                      aria-label="Delete entry"
-                      onClick={() => setConfirmingId(transaction.id)}
-                      className={`absolute inset-y-0 left-0 flex w-full items-center justify-center text-ink-faint transition-colors hover:text-stamp focus-visible:text-stamp focus-visible:outline-2 focus-visible:outline-print focus-visible:opacity-100 group-hover/row:opacity-100 pointer-coarse:opacity-100 ${
-                        isConfirming ? 'opacity-100' : 'opacity-0'
-                      }`}
-                    >
-                      <FiTrash2 className="h-4 w-4" aria-hidden="true" />
-                    </button>
-                    {/* The inline stamp cluster, at sm and up: it lands on
+                    <td className={`relative w-[2.75rem] ${bottom}`}>
+                      <button
+                        ref={(el) => {
+                          if (el) deleteControlRefs.current.set(row.id, el)
+                          else deleteControlRefs.current.delete(row.id)
+                        }}
+                        type="button"
+                        title="Delete entry"
+                        aria-label="Delete entry"
+                        onClick={() => setConfirmingId(transaction.id)}
+                        className={`absolute inset-y-0 left-0 flex w-full items-center justify-center text-ink-faint transition-colors hover:text-stamp focus-visible:text-stamp focus-visible:outline-2 focus-visible:outline-print focus-visible:opacity-100 group-hover/row:opacity-100 pointer-coarse:opacity-100 ${
+                          isConfirming ? 'opacity-100' : 'opacity-0'
+                        }`}
+                      >
+                        <FiTrash2 className="h-4 w-4" aria-hidden="true" />
+                      </button>
+                      {/* The inline stamp cluster, at sm and up: it lands on
                         the row's right edge — paper ground, hairline rule,
                         the one soft shadow a floating surface is allowed —
                         and focus arrives at its Keep. */}
-                    {isConfirming && isWide && (
-                      <div
-                        role="group"
-                        aria-label="Delete this entry?"
-                        onKeyDown={(event) => {
-                          if (event.key === 'Escape')
-                            closeConfirm(transaction.id)
-                        }}
-                        className="absolute top-1/2 right-0 z-20 hidden -translate-y-1/2 items-center gap-2.5 rounded-[2px] border border-rule bg-paper px-2.5 py-1.5 shadow-lg sm:flex"
+                      {isConfirming && isWide && (
+                        <div
+                          role="group"
+                          aria-label="Delete this entry?"
+                          onKeyDown={(event) => {
+                            if (event.key === 'Escape')
+                              closeConfirm(transaction.id)
+                          }}
+                          className="absolute top-1/2 right-0 z-20 hidden -translate-y-1/2 items-center gap-2.5 rounded-[2px] border border-rule bg-paper px-2.5 py-1.5 shadow-lg sm:flex"
+                        >
+                          <span className="inline-block -rotate-2 rounded-[2px] border-[1.5px] border-stamp px-2 py-0.5 font-mono text-[11px] font-bold uppercase tracking-[0.18em] text-stamp">
+                            Delete this entry?
+                          </span>
+                          <button
+                            type="button"
+                            onClick={() => confirmDelete(transaction.id)}
+                            className="rounded-[2px] bg-stamp px-2 py-0.5 font-sans text-caption font-semibold text-paper transition-colors hover:opacity-90 focus-visible:outline-2 focus-visible:outline-print"
+                          >
+                            Delete
+                          </button>
+                          <button
+                            ref={keepPanelRef}
+                            type="button"
+                            onClick={() => closeConfirm(transaction.id)}
+                            className="rounded-[2px] border border-rule px-2 py-0.5 font-sans text-caption font-semibold text-ink-soft transition-colors hover:text-ink focus-visible:outline-2 focus-visible:outline-print"
+                          >
+                            Keep
+                          </button>
+                        </div>
+                      )}
+                    </td>
+                  </tr>
+                  {/* The delete's rejection: the row above stays in the
+                      book, and the failure prints in the stamp voice
+                      directly beneath it — not a toast that vanishes. */}
+                  {failureHere !== null && (
+                    <tr>
+                      <td
+                        colSpan={7}
+                        role="alert"
+                        className={`bg-paper px-3 py-2 font-mono text-[11px] font-bold uppercase tracking-[0.18em] text-stamp ${
+                          isLastBeforeTfoot
+                            ? 'rule-totals-b'
+                            : 'border-b border-rule'
+                        }`}
                       >
-                        <span className="inline-block -rotate-2 rounded-[2px] border-[1.5px] border-stamp px-2 py-0.5 font-mono text-[11px] font-bold uppercase tracking-[0.18em] text-stamp">
-                          Delete this entry?
-                        </span>
-                        <button
-                          type="button"
-                          onClick={() => confirmDelete(transaction.id)}
-                          className="rounded-[2px] bg-stamp px-2 py-0.5 font-sans text-caption font-semibold text-paper transition-colors hover:opacity-90 focus-visible:outline-2 focus-visible:outline-print"
-                        >
-                          Delete
-                        </button>
-                        <button
-                          ref={keepPanelRef}
-                          type="button"
-                          onClick={() => closeConfirm(transaction.id)}
-                          className="rounded-[2px] border border-rule px-2 py-0.5 font-sans text-caption font-semibold text-ink-soft transition-colors hover:text-ink focus-visible:outline-2 focus-visible:outline-print"
-                        >
-                          Keep
-                        </button>
-                      </div>
-                    )}
-                  </td>
-                </tr>
+                        {failureHere.message}
+                      </td>
+                    </tr>
+                  )}
+                </Fragment>
               )
             })}
           </tbody>

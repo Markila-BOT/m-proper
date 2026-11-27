@@ -20,11 +20,20 @@ class AcceptanceWorld extends World {
     this.responses = []; // this scenario's subject requests
     this.createdPropertyIds = []; // smoke rows to delete in After (the primary owner's)
     this.createdProperties = []; // smoke rows created as a named owner: { id, subject }
+    this.createdTransactionIds = []; // ledger rows to delete in After (the primary owner's)
+    this.createdTransactions = []; // ledger rows created as a named owner: { id, subject }
+    this.transactionSubjects = []; // owners whose ledger this scenario touched: { key, subject }
+    this.probeTransactionDescriptions = []; // descriptions the scenario sent, valid or not
     this.probeNames = []; // probe names this scenario used
     this.subjectPropertyId = null; // the property the scenario's steps focus on
     this.disposableIdentities = []; // Auth users created for this scenario
     this.probeApps = []; // second app instances this scenario started
     this.httpContexts = []; // request contexts this scenario opened (forged cookies)
+    // The retired local ledger's exemption: only the legacy-notice
+    // scenarios set this, and they must clear the old key themselves. The
+    // After sweep still runs for them and names any survivor (see
+    // support/cleanup.js and pages/ledger-view.js).
+    this.legacyLedgerExempt = false;
   }
 
   // ---- recorded (subject) requests ----
@@ -61,6 +70,96 @@ class AcceptanceWorld extends World {
     const response = await api.deletePropertyWithoutId();
     this.responses.push(response);
     return response;
+  }
+
+  // ---- ledger entries (the transactions capability) ----
+
+  // The list/create/delete calls the scenario names, in the same record-the-
+  // subject shape as the properties ones.
+  async getTransactionsList(subject = {}) {
+    this.noteLedgerSubject(subject);
+    const response = await api.getTransactionsList(subject);
+    this.responses.push(response);
+    return response;
+  }
+
+  async postTransaction(payload, subject = {}) {
+    this.noteLedgerSubject(subject);
+    const response = await api.postTransaction(payload, subject);
+    this.responses.push(response);
+    this.rememberCreatedTransaction(response, subject);
+    return response;
+  }
+
+  async deleteTransactionById(id, subject = {}) {
+    this.noteLedgerSubject(subject);
+    const response = await api.deleteTransactionById(id, subject);
+    this.responses.push(response);
+    return response;
+  }
+
+  // A ledger payload carrying a run-stamped description, so a row this suite
+  // created is recognizable by the teardown sweep and never collides with the
+  // operator's ledger. `propertyId` is required from the caller: the entry's
+  // owner-visible property is the scenario's arrangement, never a default.
+  ledgerPayload(overrides = {}) {
+    const description = `${nextProbeName()} ledger entry`;
+    this.probeTransactionDescriptions.push(description);
+    return {
+      date: '2026-03-01',
+      description,
+      category: 'Rent',
+      type: 'income',
+      amount: 1000.5,
+      ...overrides,
+    };
+  }
+
+  // Arrangement: create a ledger row without recording it as a subject
+  // request, as the primary owner.
+  async postProbeTransaction(overrides = {}) {
+    const payload = this.ledgerPayload(overrides);
+    const response = await api.postTransaction(payload);
+    this.rememberCreatedTransaction(response);
+    return response;
+  }
+
+  // Arrangement for another seeded owner, through that owner's own jar.
+  async postProbeTransactionAs(identity, overrides = {}) {
+    const subject = await this.seededSubject(identity);
+    const payload = this.ledgerPayload(overrides);
+    const response = await api.postTransaction(payload, subject);
+    this.rememberCreatedTransaction(response, subject);
+    return response;
+  }
+
+  // Remembers an owner whose ledger this scenario touched, so After lists and
+  // deletes through that owner's own session (a cross-owner delete answers 404
+  // and would leave the row behind).
+  noteLedgerSubject(subject) {
+    const key = !subject
+      ? 'primary'
+      : subject.identity
+        ? `identity:${subject.identity}`
+        : subject.storageState
+          ? 'storageState'
+          : 'primary';
+    if (this.transactionSubjects.some((entry) => entry.key === key)) return;
+    this.transactionSubjects.push({ key, subject: subject || {} });
+  }
+
+  // A 200 is the idempotent replay of a row this owner already holds; both
+  // statuses name a row the scenario created and the After hook must remove.
+  rememberCreatedTransaction(response, subject) {
+    if (!response || !response.body || !response.body.data) return;
+    if (response.status !== 201 && response.status !== 200) return;
+    const id = response.body.data.id;
+    if (!id) return;
+    if (subject && (subject.identity || subject.storageState)) {
+      this.createdTransactions.push({ id, subject });
+    } else {
+      this.createdTransactionIds.push(id);
+    }
   }
 
   // ---- seeded owners (design §9: primary = test owner A, second = owner B) ----
@@ -141,6 +240,12 @@ class AcceptanceWorld extends World {
   // Internal verification read as another owner (not recorded).
   async fetchPropertiesListAsQuiet(subject) {
     return api.getPropertiesList(subject);
+  }
+
+  // Internal ledger verification read (not recorded). `subject` defaults to
+  // the primary owner, so cross-owner assertions pass the other owner's jar.
+  async fetchTransactionsListQuiet(subject = {}) {
+    return api.getTransactionsList(subject);
   }
 
   async checkApiHealth() {

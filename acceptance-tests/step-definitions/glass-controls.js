@@ -177,45 +177,39 @@ Then('the stored date is unchanged', async function () {
 
 Given('the ledger filters are visible', async function () {
   const page = requirePage(this);
-  await shell.open(page);
 
-  const list = await this.fetchPropertiesListQuiet();
-  const property = list.body && Array.isArray(list.body.data) ? list.body.data[0] : null;
-  const propertyId = property ? property.id : 'all';
-  const stamp = Date.now();
-  // Three entries on known distinct dates: one before the range, one on
-  // each boundary. The range 2026-03-12…2026-03-18 must show exactly the
-  // two boundary entries — inclusive on both ends.
-  this.rangeEntries = [
-    {
-      id: `probe-range-${stamp}-before`,
-      date: '2026-03-10',
-      description: 'Probe before the range',
-      category: 'Rent',
-      amount: 1000,
+  // A property this scenario owns, and three entries on known distinct
+  // dates, all created through the owner-scoped API (the ledger is
+  // server-backed; the After hook deletes them by id). The range
+  // 2026-03-12…2026-03-18 must show exactly the two boundary entries —
+  // inclusive on both ends.
+  const property = await this.postProbeProperty({
+    address: 'Acceptance Probe Way Range Filter',
+  });
+  assert.ok(
+    property.status === 201 && property.body && property.body.data && property.body.data.id,
+    `arrangement failed: the range filter's property was not created (${property.status})`
+  );
+  this.rangeEntries = [];
+  for (const overrides of [
+    { date: '2026-03-10', description: 'Probe before the range', amount: 1000 },
+    { date: '2026-03-12', description: 'Probe on the range start', amount: 1100 },
+    { date: '2026-03-18', description: 'Probe on the range end', amount: 1200 },
+  ]) {
+    const created = await this.postProbeTransaction({
+      propertyId: property.body.data.id,
+      category: 'Rental Income',
       type: 'income',
-      property: propertyId,
-    },
-    {
-      id: `probe-range-${stamp}-start`,
-      date: '2026-03-12',
-      description: 'Probe on the range start',
-      category: 'Rent',
-      amount: 1100,
-      type: 'income',
-      property: propertyId,
-    },
-    {
-      id: `probe-range-${stamp}-end`,
-      date: '2026-03-18',
-      description: 'Probe on the range end',
-      category: 'Rent',
-      amount: 1200,
-      type: 'income',
-      property: propertyId,
-    },
-  ];
-  await ledgerView.seedTransactions(page, this.rangeEntries);
+      ...overrides,
+    });
+    assert.ok(
+      created.status === 201 && created.body && created.body.data && created.body.data.id,
+      `arrangement failed: a range filter entry was not created (${created.status})`
+    );
+    this.rangeEntries.push(created.body.data);
+  }
+
+  await shell.open(page);
   await ledgerView.open(page);
   await datePicker.filters(page).waitFor({ state: 'visible', timeout: WAIT_MS });
 

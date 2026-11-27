@@ -3,13 +3,17 @@ import type { QueryClient } from '@tanstack/react-query'
 import { Outlet } from '@tanstack/react-router'
 
 import type { SessionIdentity } from '../lib/supabase/session'
-import { useLocalStorage, useTransactionFilters, useCSVExport } from '../hooks'
+import {
+  useTransactions,
+  useCreateTransaction,
+  useTransactionFilters,
+  useCSVExport,
+} from '../hooks'
 import type { ExportSliceLabel } from '../hooks/useCSVExport'
 import {
   useSelectedProperty,
   usePropertiesWithStates,
 } from '../hooks/useProperties'
-import { addTransaction } from '../transactions'
 import AppLayout from './AppLayout'
 import AppHeader from './AppHeader'
 import NavigationTabs from './NavigationTabs'
@@ -33,8 +37,12 @@ type AppShellProps = {
 }
 
 export default function AppShell({ identity, queryClient }: AppShellProps) {
-  // Local storage management
-  const { transactions } = useLocalStorage()
+  // The ledger, from the server: every view under this shell reads the same
+  // query, and the shell's export slice derives from it.
+  const { transactions } = useTransactions()
+  // The add-transaction dialog's writer. The form mints the line's id (and
+  // keeps it across a retry), so the hook sends exactly the request it holds.
+  const { addTransaction } = useCreateTransaction()
 
   const { selectedProperty } = useSelectedProperty()
   const { properties } = usePropertiesWithStates()

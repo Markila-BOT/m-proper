@@ -38,6 +38,7 @@ const identities = require('./identities');
 const {
   prepareScenarioStorageState,
   removeScenarioSmokeRows,
+  removeScenarioTransactions,
   stopScenarioProbeApps,
   clearScenarioBrowserState,
   removeScenarioDisposableUsers,
@@ -253,6 +254,10 @@ After(async function () {
     await api.closeContext(context);
   }
   this.httpContexts = [];
+  // The ledger rows go first: they hang from the properties the next pass
+  // deletes, and removing them explicitly keeps the cleanup a real
+  // list-and-delete rather than a side effect of the cascade.
+  await removeScenarioTransactions(this);
   await removeScenarioSmokeRows(this);
   if (storageLeak) throw storageLeak;
 });

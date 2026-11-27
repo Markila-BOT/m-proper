@@ -51,24 +51,59 @@ type TotalsLineProps = {
   transactions: Transaction[]
   scopeLabel: string
   scope?: TotalsScope
+  // The ledger fetch's own condition. A failed ledger fetch must never
+  // print ₱0.00 — that figure claims an empty book, which is the lie the
+  // unreachable state exists to remove.
+  ledgerError?: unknown
+  isLoading?: boolean
+  onRetry?: () => void
 }
 
 export function TotalsLine({
   transactions,
   scopeLabel,
   scope = 'displayed-ledger',
+  ledgerError,
+  isLoading = false,
+  onRetry,
 }: TotalsLineProps) {
   // The strip shares the properties query the rail and register read: when
   // that fetch cannot be verified, the scope-note slot carries the one
-  // shared unreachable state and the figures stay unwritten — printing
-  // ₱0.00 beside a line that says the figures cannot be verified is the
-  // exact lie the state exists to remove.
+  // shared unreachable state and the figures stay unwritten.
   const { error } = useProperties()
+
+  if (ledgerError) {
+    return (
+      <section className="flex flex-wrap items-center gap-x-7 gap-y-3 border-t border-t-print border-b border-b-rule py-3.5 pr-3">
+        <UnreachableState
+          surface="transactions"
+          className="ml-auto"
+          onRetry={onRetry}
+        />
+      </section>
+    )
+  }
 
   if (error) {
     return (
       <section className="flex flex-wrap items-center gap-x-7 gap-y-3 border-t border-t-print border-b border-b-rule py-3.5 pr-3">
         <UnreachableState className="ml-auto" />
+      </section>
+    )
+  }
+
+  // A load still in flight prints its own line, not a zeroed strip: the
+  // figures are unknown, and ₱0.00 would read as an empty book.
+  if (isLoading && transactions.length === 0) {
+    return (
+      <section
+        aria-busy="true"
+        aria-label="Loading the ledger totals"
+        className="flex flex-wrap items-center gap-x-7 gap-y-3 border-t border-t-print border-b border-b-rule py-3.5 pr-3"
+      >
+        <p className="font-mono text-caption font-medium uppercase tracking-[0.1em] text-ink-soft">
+          Loading the ledger…
+        </p>
       </section>
     )
   }

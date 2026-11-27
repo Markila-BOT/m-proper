@@ -18,9 +18,16 @@
 // whatever the view displays, and its caveat opens "Balance follows the
 // book", naming why the view diverges (filtered, sorted, or both).
 
+const fs = require('node:fs');
+const path = require('node:path');
+
 const shell = require('./app-shell');
 
 const WAIT_MS = 20_000;
+
+// Where a captured download is written: inside the generated tree the run
+// wipes, never in the committed source.
+const DOWNLOAD_DIR = path.join(__dirname, '..', '.extracted', 'downloads');
 
 // The app's own storage key (web/src/transactions/storage.ts).
 const STORAGE_KEY = 'landlord-transactions';
@@ -256,6 +263,230 @@ async function expectUnreachableStripState(page) {
   return state;
 }
 
+// --- the ledger's own fetch failure (server-transactions) ---
+//
+// A failed ledger fetch mounts the same shared state with
+// `surface="transactions"` twice: once in the totals strip (inside its
+// section) and once where the sheet's rows would print (the ruled div).
+// The two mount sites are structurally distinct, so a reader can name the
+// one it examined — the strip's state is never mistaken for the sheet's.
+
+function ledgerSheetState(page) {
+  return page.locator('main div.rule-totals [data-unreachable="transactions"]').first();
+}
+
+function ledgerStripState(page) {
+  return totalsStrip(page).locator('[data-unreachable="transactions"]');
+}
+
+async function expectUnreachableLedgerState(page) {
+  const state = ledgerSheetState(page);
+  await state.waitFor({ state: 'visible', timeout: WAIT_MS });
+  return state;
+}
+
+async function expectUnreachableLedgerStripState(page) {
+  const state = ledgerStripState(page);
+  await state.waitFor({ state: 'visible', timeout: WAIT_MS });
+  return state;
+}
+
+// The ledger API's own URLs, so a route break can cover the list and the
+// item routes and still leave the properties routes alone.
+const TRANSACTIONS_URL = /\/api\/transactions(?:\/|$|\?)/;
+
+function isTransactionsUrl(urlString) {
+  try {
+    return TRANSACTIONS_URL.test(new URL(urlString).pathname);
+  } catch {
+    return false;
+  }
+}
+
+// Breaks the ledger API from the test's side: the page's requests are
+// aborted before they leave the browser — exactly the network failure the
+// unreachable state names. `methods` narrows the break to one verb (a
+// refused delete must not also take the read down), and `onAbort` records
+// what the test itself stopped so a step can prove the failure happened.
+async function breakTransactionsReachability(page, { methods = null, onAbort = () => {} } = {}) {
+  await page.route(TRANSACTIONS_URL, async (route) => {
+    const request = route.request();
+    if (methods !== null && !methods.includes(request.method())) {
+      await route.continue();
+      return;
+    }
+    onAbort({ url: request.url(), method: request.method() });
+    await route.abort('failed');
+  });
+}
+
+async function restoreTransactionsReachability(page) {
+  await page.unroute(TRANSACTIONS_URL);
+}
+
+// --- the ledger rows' delete flow and the in-memory undo ---
+
+async function entryRow(page, description) {
+  const rows = entryRows(page);
+  const count = await rows.count();
+  for (let index = 0; index < count; index += 1) {
+    const cell = rows.nth(index).locator('td').nth(1);
+    if ((await cell.innerText()).trim() === description) return rows.nth(index);
+  }
+  throw new Error(`the ledger has no row for "${description}"`);
+}
+
+// The delete's confirmation cluster, where the row's trailing cell opens
+// it. Focus lands on its Keep; the caller decides Delete or Keep.
+async function askDeleteEntry(page, description) {
+  const row = await entryRow(page, description);
+  await row.getByRole('button', { name: 'Delete entry', exact: true }).click();
+  const group = row.getByRole('group', { name: 'Delete this entry?' });
+  await group.waitFor({ state: 'visible', timeout: WAIT_MS });
+  return { row, group };
+}
+
+async function confirmDeleteEntry(page, description) {
+  const { row, group } = await askDeleteEntry(page, description);
+  await group.getByRole('button', { name: 'Delete', exact: true }).click();
+  return row;
+}
+
+// A committed delete: the row leaves the sheet and the undo bar opens.
+async function deleteEntry(page, description) {
+  const row = await confirmDeleteEntry(page, description);
+  await row.waitFor({ state: 'detached', timeout: WAIT_MS });
+  await expectUndoOffered(page);
+}
+
+function undoControl(page) {
+  return page.getByRole('button', { name: 'Undo', exact: true });
+}
+
+async function expectUndoOffered(page) {
+  await undoControl(page).waitFor({ state: 'visible', timeout: WAIT_MS });
+  return undoControl(page);
+}
+
+async function countUndoOffer(page) {
+  return {
+    undo: await undoControl(page).count(),
+    deletedLine: await page.getByText('Entry deleted', { exact: true }).count(),
+  };
+}
+
+// --- the one-time legacy notice (server-transactions, design §6) ---
+
+function legacyNotice(page) {
+  return page.locator('main').locator('[data-legacy-ledger]');
+}
+
+async function expectLegacyNotice(page, kind) {
+  const notice = page.locator(`main [data-legacy-ledger="${kind}"]`);
+  await notice.waitFor({ state: 'visible', timeout: WAIT_MS });
+  return notice;
+}
+
+// The retired local ledger's writer. The harness's storage policy clears
+// every ledger key between scenarios, so writing the old key is an
+// explicit exemption the caller must hold: only the legacy-notice
+// scenarios may seed it through this writer. They clear it themselves;
+// the After sweep still runs and names any survivor. (The harness's own
+// storage-sweep proofs keep the raw `seedTransactions` writer.)
+async function seedLegacyLedger(page, entries, { exempt = false } = {}) {
+  if (exempt !== true) {
+    throw new Error(
+      'Refusing to seed the retired landlord-transactions key: only a legacy-notice ' +
+        'scenario may do so, and it must clear the key itself.'
+    );
+  }
+  await page.evaluate(
+    ({ key, entries: rows }) => window.localStorage.setItem(key, JSON.stringify(rows)),
+    { key: STORAGE_KEY, entries }
+  );
+}
+
+async function seedLegacyLedgerRaw(page, raw, { exempt = false } = {}) {
+  if (exempt !== true) {
+    throw new Error(
+      'Refusing to seed the retired landlord-transactions key: only a legacy-notice ' +
+        'scenario may do so, and it must clear the key itself.'
+    );
+  }
+  await page.evaluate(
+    ({ key, value }) => window.localStorage.setItem(key, value),
+    { key: STORAGE_KEY, value: raw }
+  );
+}
+
+// The old key's raw value, unparsed: the malformed scenario must observe
+// what it wrote, and JSON.parse would throw on it.
+async function storedLegacyLedgerRaw(page) {
+  return page.evaluate((key) => window.localStorage.getItem(key), STORAGE_KEY);
+}
+
+// Captures a download the app starts (the legacy export, or the ledger's
+// own CSV). The trigger is a function so the click and the download event
+// are awaited together.
+async function captureDownload(page, trigger) {
+  const [download] = await Promise.all([
+    page.waitForEvent('download', { timeout: WAIT_MS }),
+    trigger(),
+  ]);
+  fs.mkdirSync(DOWNLOAD_DIR, { recursive: true });
+  const filename = download.suggestedFilename();
+  const target = path.join(DOWNLOAD_DIR, `${Date.now()}-${filename}`);
+  await download.saveAs(target);
+  return { filename, content: fs.readFileSync(target, 'utf8'), path: target };
+}
+
+async function exportLegacyLedger(page) {
+  const notice = await expectLegacyNotice(page, 'readable');
+  return captureDownload(page, () =>
+    notice.getByRole('button', { name: 'Export old entries (CSV)', exact: true }).click()
+  );
+}
+
+// The explicit discard: the notice's destructive confirmation, then its
+// stamp button. The caller asserts the key afterwards.
+async function discardLegacyLedger(page, { readable = true } = {}) {
+  const notice = legacyNotice(page);
+  const trigger = readable ? 'Continue without exporting' : 'Discard the old data';
+  await notice.getByRole('button', { name: trigger, exact: true }).click();
+  const group = notice.getByRole('group');
+  await group.waitFor({ state: 'visible', timeout: WAIT_MS });
+  await group
+    .getByRole('button', {
+      name: readable ? 'Discard old entries' : 'Discard the old data',
+      exact: true,
+    })
+    .click();
+  await notice.waitFor({ state: 'detached', timeout: WAIT_MS });
+}
+
+// The ledger's own CSV, from the header's export control.
+async function exportLedgerCsv(page) {
+  return captureDownload(page, () =>
+    page.getByRole('button', { name: /^Export CSV/ }).click()
+  );
+}
+
+// --- the ledger's filters, read at the intent level ---
+
+function searchInput(page) {
+  return page.locator('#ledger-search');
+}
+
+async function search(page, text) {
+  const input = searchInput(page);
+  await input.waitFor({ state: 'visible', timeout: WAIT_MS });
+  await input.fill(text);
+}
+
+async function clearSearch(page) {
+  await search(page, '');
+}
+
 module.exports = {
   STORAGE_KEY,
   LEDGER_KEY_PREFIX,
@@ -276,4 +507,25 @@ module.exports = {
   sortByColumn,
   totalsStrip,
   expectUnreachableStripState,
+  expectUnreachableLedgerState,
+  expectUnreachableLedgerStripState,
+  isTransactionsUrl,
+  breakTransactionsReachability,
+  restoreTransactionsReachability,
+  entryRow,
+  askDeleteEntry,
+  confirmDeleteEntry,
+  deleteEntry,
+  expectUndoOffered,
+  countUndoOffer,
+  expectLegacyNotice,
+  legacyNotice,
+  seedLegacyLedger,
+  seedLegacyLedgerRaw,
+  storedLegacyLedgerRaw,
+  exportLegacyLedger,
+  discardLegacyLedger,
+  exportLedgerCsv,
+  search,
+  clearSearch,
 };

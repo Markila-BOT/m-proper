@@ -17,7 +17,7 @@ const assert = require('node:assert/strict');
 
 const api = require('./api-client');
 const identities = require('./identities');
-const { state } = require('./harness');
+const { state, isProbeName } = require('./harness');
 const authState = require('./auth-state');
 const ledgerView = require('../pages/ledger-view');
 const shell = require('../pages/app-shell');
@@ -49,6 +49,63 @@ async function removeScenarioSmokeRows(world) {
 
   world.createdProperties = [];
   world.createdPropertyIds = [];
+}
+
+// Deletes this scenario's ledger rows through the API, as the owner who holds
+// them, so the shared ledger is left as found even when an assertion failed
+// mid-scenario. Two passes, both over the API — never SQL, never storage:
+//
+//   1. the rows the scenario recorded (a create and its idempotent replay name
+//      the same row, so each pair is attempted once);
+//   2. a list-and-delete sweep of every probe-stamped row in each owner's
+//      ledger, which also catches a row whose create response never arrived.
+//
+// A 404 on either pass is fine: the row is already gone (the property it hung
+// from was deleted, or an earlier pass removed it).
+async function removeScenarioTransactions(world) {
+  const attempted = new Set();
+
+  const deleteAs = async (id, subject) => {
+    if (!id) return;
+    const key = `${JSON.stringify(subject || null)}::${id}`;
+    if (attempted.has(key)) return;
+    attempted.add(key);
+    await api.deleteTransactionById(id, subject || undefined).catch(() => {});
+  };
+
+  for (const entry of world.createdTransactions || []) {
+    if (!entry) continue;
+    await deleteAs(entry.id, entry.subject);
+  }
+  for (const id of world.createdTransactionIds || []) {
+    await deleteAs(id, undefined);
+  }
+
+  // Sweep every owner whose ledger this scenario touched — the subjects it
+  // read or wrote through, plus the owners that hold a recorded row (a row
+  // created as the second owner may never have been listed).
+  const subjects = [...(world.transactionSubjects || [])];
+  const seenKeys = new Set(subjects.map((entry) => entry.key));
+  for (const entry of world.createdTransactions || []) {
+    if (!entry || !entry.subject) continue;
+    const key = entry.subject.identity ? `identity:${entry.subject.identity}` : 'storageState';
+    if (seenKeys.has(key)) continue;
+    seenKeys.add(key);
+    subjects.push({ key, subject: entry.subject });
+  }
+
+  for (const { subject } of subjects) {
+    const list = await api.getTransactionsList(subject || undefined).catch(() => null);
+    const rows = list && list.body && Array.isArray(list.body.data) ? list.body.data : [];
+    for (const row of rows) {
+      if (!isProbeName(row.description)) continue;
+      await deleteAs(row.id, subject);
+    }
+  }
+
+  world.createdTransactions = [];
+  world.createdTransactionIds = [];
+  world.transactionSubjects = [];
 }
 
 // Stops every second app instance the scenario started, then proves nothing is
@@ -90,6 +147,13 @@ function prepareScenarioStorageState() {
 // unreachable scenario's route interception is removed with the page itself;
 // `restorePropertiesReachability` also lifts it explicitly.
 //
+// The sweep is the same for every scenario, and it names whatever survives.
+// One narrow exemption: the legacy-notice scenarios (and only them) may seed
+// the retired key, and they must clear it themselves. The sweep still removes
+// and asserts as usual; for an exempt scenario a key found here is also
+// reported as the scenario's own contract failure — the scenario said it
+// cleared the key, and it did not.
+//
 // Then it asserts the sweep actually worked: a scenario that leaves a ledger
 // key behind fails with the surviving keys named. This is the per-scenario
 // proof of the acceptance-suite requirement "Every account ledger is cleared".
@@ -99,6 +163,13 @@ async function clearScenarioBrowserState(world) {
   // A scenario that never navigated has an about:blank page: no document
   // origin, no localStorage, and nothing a previous scenario could reach.
   if (!/^https?:/i.test(world.page.url())) return { removed: [], remaining: [] };
+
+  // Read before the sweep removes anything. Only the exempt scenarios are
+  // held to "you cleared it yourself"; every other scenario is swept
+  // silently, exactly as before.
+  const keysBeforeSweep = await ledgerView.storedLedgerKeys(world.page).catch(() => []);
+  const legacyKeySurvived =
+    world.legacyLedgerExempt === true && keysBeforeSweep.includes(ledgerView.STORAGE_KEY);
 
   const removed = await ledgerView.clearStoredTransactions(world.page).catch(() => []);
   await shell.restorePropertiesReachability(world.page).catch(() => {});
@@ -112,6 +183,12 @@ async function clearScenarioBrowserState(world) {
     `browser storage still holds ledger key(s) after cleanup: ${remaining.join(', ')} — ` +
       'no landlord-transactions* key or landlord-selected-property entry may survive a scenario'
   );
+  if (legacyKeySurvived) {
+    throw new Error(
+      `the legacy-notice scenario left its own ${ledgerView.STORAGE_KEY} key behind: the ` +
+        'exempt scenarios must clear the old key themselves before the sweep runs'
+    );
+  }
   return { removed, remaining };
 }
 
@@ -137,6 +214,7 @@ async function removeScenarioDisposableUsers(world) {
 module.exports = {
   prepareScenarioStorageState,
   removeScenarioSmokeRows,
+  removeScenarioTransactions,
   stopScenarioProbeApps,
   clearScenarioBrowserState,
   removeScenarioDisposableUsers,

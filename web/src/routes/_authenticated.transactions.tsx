@@ -1,18 +1,25 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { createFileRoute } from '@tanstack/react-router'
-import { useLocalStorage, useTransactionFilters } from '../hooks'
+import {
+  useDeleteTransaction,
+  useRestoreTransaction,
+  useTransactions,
+  useTransactionFilters,
+} from '../hooks'
 import {
   useSelectedProperty,
   usePropertiesWithStates,
 } from '../hooks/useProperties'
+import { filterTransactions } from '../transactions'
 import {
-  filterTransactions,
-  removeTransaction,
-  restoreTransaction,
-} from '../transactions'
+  deleteFailureNotice,
+  restoreFailureNotice,
+} from '../transactions/failures'
 import type { Transaction } from '../types/transactions'
 import FilterControls from '../components/FilterControls'
+import { LegacyLedgerNotice } from '../components/LegacyLedgerNotice'
 import TransactionList from '../components/TransactionList'
+import type { DeleteFailure } from '../components/TransactionList'
 import { TotalsLine, propertyScopeLabel } from '../components/Summary'
 
 export const Route = createFileRoute('/_authenticated/transactions')({
@@ -23,8 +30,10 @@ export const Route = createFileRoute('/_authenticated/transactions')({
 const UNDO_WINDOW_MS = 5000
 
 function TransactionsView() {
-  // Local storage management
-  const { transactions } = useLocalStorage()
+  // The ledger, from the server: its rows, and the fetch's own condition.
+  const { transactions, isLoading, error, refetch } = useTransactions()
+  const { mutateAsync: deleteTransaction } = useDeleteTransaction()
+  const { mutateAsync: restoreTransaction } = useRestoreTransaction()
 
   const { selectedProperty, setSelectedProperty } = useSelectedProperty()
   const { properties } = usePropertiesWithStates()
@@ -69,31 +78,70 @@ function TransactionsView() {
   // the undo window, restored with its original id — the very line that
   // left, not a re-recorded twin. Focus lands on the page title (the
   // deleted row cannot hold it), and the snackbar announces itself.
+  //
+  // The snapshot is memory only. A reload or navigation unmounts this
+  // component and the deletion is final; by then the row is already
+  // committed server-side.
   const [deletedEntry, setDeletedEntry] = useState<Transaction | null>(null)
+  // Each delete opens a fresh five-second window; a failed restore restarts
+  // it, so the snapshot and its error do not expire in the same breath.
+  const [undoWindowKey, setUndoWindowKey] = useState(0)
+  const [restoreFailure, setRestoreFailure] = useState<string | null>(null)
+  const [deleteFailure, setDeleteFailure] = useState<DeleteFailure | null>(null)
   const titleRef = useRef<HTMLHeadingElement>(null)
 
   const handleDeleteTransaction = useCallback(
-    (id: string) => {
+    async (id: string) => {
       const entry = transactions.find((t) => t.id === id) ?? null
-      removeTransaction(id)
+      if (entry === null) return
+      // A new attempt clears the page's last verdicts.
+      setDeleteFailure(null)
+      setRestoreFailure(null)
+      try {
+        // The delete commits at once; only a committed delete opens the
+        // in-memory five-second window.
+        await deleteTransaction(id)
+      } catch (failure) {
+        // The row never left the book: it stays, and the failure prints
+        // inline beneath it.
+        setDeleteFailure({
+          transactionId: id,
+          message: deleteFailureNotice(failure),
+        })
+        return
+      }
       setDeletedEntry(entry)
+      setUndoWindowKey((key) => key + 1)
       titleRef.current?.focus()
     },
-    [transactions],
+    [transactions, deleteTransaction],
   )
 
-  const handleUndoDelete = useCallback(() => {
+  const handleUndoDelete = useCallback(async () => {
     if (deletedEntry === null) return
-    restoreTransaction(deletedEntry)
-    setDeletedEntry(null)
-    titleRef.current?.focus()
-  }, [deletedEntry])
+    setRestoreFailure(null)
+    try {
+      await restoreTransaction(deletedEntry)
+      setDeletedEntry(null)
+      titleRef.current?.focus()
+    } catch (failure) {
+      // The snapshot stays available for a retry; a property deleted
+      // meanwhile is named as the case no retry can mend.
+      setRestoreFailure(restoreFailureNotice(failure))
+      setUndoWindowKey((key) => key + 1)
+    }
+  }, [deletedEntry, restoreTransaction])
 
   useEffect(() => {
     if (deletedEntry === null) return
-    const timer = window.setTimeout(() => setDeletedEntry(null), UNDO_WINDOW_MS)
+    const timer = window.setTimeout(() => {
+      // The window ends here, in memory: nothing about the snapshot is
+      // persisted, so a reload cannot offer an undo of a committed delete.
+      setDeletedEntry(null)
+      setRestoreFailure(null)
+    }, UNDO_WINDOW_MS)
     return () => window.clearTimeout(timer)
-  }, [deletedEntry])
+  }, [deletedEntry, undoWindowKey])
 
   // The strip follows the display: its label names the property scope the
   // ledger beneath it shows, and its figures total that displayed slice.
@@ -111,11 +159,13 @@ function TransactionsView() {
     [transactions, selectedProperty],
   )
   const countCaption =
-    filteredTransactions.length < scopedTransactions.length
-      ? `${filteredTransactions.length} of ${scopedTransactions.length} entries`
-      : `${scopedTransactions.length} ${
-          scopedTransactions.length === 1 ? 'entry' : 'entries'
-        }`
+    isLoading && transactions.length === 0
+      ? 'Loading the ledger'
+      : filteredTransactions.length < scopedTransactions.length
+        ? `${filteredTransactions.length} of ${scopedTransactions.length} entries`
+        : `${scopedTransactions.length} ${
+            scopedTransactions.length === 1 ? 'entry' : 'entries'
+          }`
 
   return (
     <div className="space-y-5 px-6 py-6 lg:px-9">
@@ -128,10 +178,20 @@ function TransactionsView() {
           Transactions
         </h1>
         <p className="font-mono text-caption font-semibold text-ink-soft">
-          {countCaption}
+          {error ? null : countCaption}
         </p>
       </header>
-      <TotalsLine transactions={filteredTransactions} scopeLabel={scopeLabel} />
+      {/* The one-time retirement notice: the old browser ledger, offered for
+          export and discard inside the ledger surface itself. Absent or empty
+          old keys render nothing. */}
+      <LegacyLedgerNotice properties={properties} />
+      <TotalsLine
+        transactions={filteredTransactions}
+        scopeLabel={scopeLabel}
+        ledgerError={error}
+        isLoading={isLoading}
+        onRetry={refetch}
+      />
       <FilterControls
         searchTerm={searchTerm}
         onSearchChange={setSearchTerm}
@@ -152,22 +212,34 @@ function TransactionsView() {
         bookTransactions={transactions}
         properties={properties}
         onDeleteTransaction={handleDeleteTransaction}
+        isLoading={isLoading}
+        isUnreachable={Boolean(error)}
+        onRetry={refetch}
+        deleteFailure={deleteFailure}
       />
       {deletedEntry !== null && (
         <div
-          role="status"
+          role={restoreFailure === null ? 'status' : 'alert'}
           className="fixed bottom-4 inset-x-4 z-40 sm:inset-x-auto sm:bottom-6 sm:left-6"
         >
-          <div className="flex items-center justify-between gap-4 rounded-[2px] border border-rule bg-paper py-2 pl-4 pr-2 shadow-lg">
-            <p className="font-sans text-caption font-semibold uppercase tracking-[0.14em] text-ink-soft">
-              Entry deleted
+          <div
+            className={`flex items-center justify-between gap-4 rounded-[2px] border bg-paper py-2 pl-4 pr-2 shadow-lg sm:max-w-md ${
+              restoreFailure === null ? 'border-rule' : 'border-stamp'
+            }`}
+          >
+            <p
+              className={`text-balance font-sans text-caption font-semibold uppercase tracking-[0.14em] ${
+                restoreFailure === null ? 'text-ink-soft' : 'text-stamp'
+              }`}
+            >
+              {restoreFailure ?? 'Entry deleted'}
             </p>
             <button
               type="button"
               onClick={handleUndoDelete}
-              className="flex h-11 items-center rounded-[2px] px-3 font-sans text-sm font-semibold text-ink transition-colors hover:text-print focus-visible:outline-2 focus-visible:outline-print sm:h-9"
+              className="flex h-11 shrink-0 items-center rounded-[2px] px-3 font-sans text-sm font-semibold text-ink transition-colors hover:text-print focus-visible:outline-2 focus-visible:outline-print sm:h-9"
             >
-              Undo
+              {restoreFailure === null ? 'Undo' : 'Try again'}
             </button>
           </div>
         </div>

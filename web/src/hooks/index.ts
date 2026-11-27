@@ -1,4 +1,10 @@
 export { useLocalStorage } from './useLocalStorage'
+export {
+  useTransactions,
+  useCreateTransaction,
+  useDeleteTransaction,
+  useRestoreTransaction,
+} from './useTransactions'
 export { useIsDesktop } from './useIsDesktop'
 export { useMediaQuery } from './useMediaQuery'
 export { useTransactionFilters } from './useTransactionFilters'

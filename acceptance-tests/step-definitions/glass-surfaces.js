@@ -108,12 +108,46 @@ async function openMeasuredPage(world, viewport = glass.VIEWPORT) {
 // content beneath them.
 async function arrangeGlassWorld(world, page, { ledgerEntries = 60, railEntries = 6 } = {}) {
   // The ledger's property column prints real names, not a placeholder: the
-  // entries are scoped to the first property the API returns (when any).
-  const list = await world.fetchPropertiesListQuiet();
-  const firstProperty = list.body && Array.isArray(list.body.data) ? list.body.data[0] : null;
+  // entries hang from a probe property this scenario owns, created through
+  // the API like every other ledger row.
+  const property = await world.postProbeProperty({
+    address: 'Acceptance Probe Way Glass Ledger',
+  });
+  assert.ok(
+    property.status === 201 && property.body && property.body.data && property.body.data.id,
+    `arrangement failed: the glass ledger's property was not created (${property.status})`
+  );
   await glass.renderPopulatedLedger(page, {
     count: ledgerEntries,
-    propertyId: firstProperty ? firstProperty.id : 'all',
+    propertyId: property.body.data.id,
+    seed: async (entries) => {
+      // Real rows, one owner-scoped create each. They are independent, so
+      // they are created in small batches — the measurement only needs the
+      // book populated, and sixty serial round trips to the database would
+      // dominate the scenario. The World records every created id for the
+      // After hook's list-and-delete cleanup.
+      for (let index = 0; index < entries.length; index += 10) {
+        const batch = entries.slice(index, index + 10);
+        const created = await Promise.all(
+          batch.map((entry) =>
+            world.postProbeTransaction({
+              propertyId: entry.property,
+              date: entry.date,
+              description: entry.description,
+              category: entry.category,
+              type: entry.type,
+              amount: entry.amount,
+            })
+          )
+        );
+        created.forEach((response) => {
+          assert.ok(
+            response.status === 201 && response.body && response.body.data,
+            `arrangement failed: a glass ledger entry was not created (${response.status})`
+          );
+        });
+      }
+    },
   });
   for (let index = 0; index < railEntries; index += 1) {
     await world.postProbeProperty();
