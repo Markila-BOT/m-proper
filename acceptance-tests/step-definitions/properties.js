@@ -17,6 +17,8 @@ const authState = require('../support/auth-state');
 const authTokens = require('../support/auth-tokens');
 const identities = require('../support/identities');
 const { queryPropertiesDirectly } = require('../support/data-api-probe');
+const { requirePage } = require('../pages/browser');
+const propertiesView = require('../pages/properties-view');
 
 // --- List ---
 
@@ -433,8 +435,14 @@ Given('a property belongs to another landlord', async function () {
 });
 
 When('the signed-in landlord deletes that id', async function () {
-  // The primary owner attempts to delete the other owner's id with their own
-  // real cookie session.
+  // The id belongs to whichever subject the Given arranged: a property
+  // (`subjectPropertyId`) or — the transactions capability's scenario with the
+  // same wording — a ledger entry (`subjectTransactionId`). The signed-in
+  // landlord deletes it with their own real cookie session either way.
+  if (this.subjectTransactionId) {
+    await this.deleteTransactionById(this.subjectTransactionId);
+    return;
+  }
   await this.deletePropertyById(this.subjectPropertyId);
 });
 
@@ -602,3 +610,72 @@ Then('no property rows are returned', async function () {
   );
 });
 
+
+// ===========================================================================
+// server-transactions: deleting a property deletes its ledger entries
+// ===========================================================================
+//
+// The property delete is a hard delete and the entries follow through the
+// foreign-key cascade, not an application loop. The register is driven for
+// the deletion (its confirmation is the web-app delta's subject); the
+// assertions read the API, where the cascade's outcome is observable.
+// The arrangement (one property with entries, another with its own entry,
+// and one with none) is the shared Given in step-definitions/web-app.js.
+
+// The property register's delete flow, then the API's own answer.
+When('the operator deletes the property', async function () {
+  const page = requirePage(this);
+  assert.ok(this.ledgerProperty && this.ledgerProperty.id, 'the Given must have arranged the property');
+  await propertiesView.deleteProperty(page, this.ledgerProperty.name);
+});
+
+Then('the property is gone', async function () {
+  const list = await this.fetchPropertiesListQuiet();
+  const rows = list.body && Array.isArray(list.body.data) ? list.body.data : [];
+  assert.ok(
+    !rows.some((row) => row.id === this.ledgerProperty.id),
+    `the deleted property ${this.ledgerProperty.id} must be gone from the register`
+  );
+});
+
+Then('its ledger entries are gone with it', async function () {
+  // The rows were on the server before the delete — the cascade removed
+  // them, and no application loop could have left one behind.
+  const list = await this.fetchTransactionsListQuiet();
+  const rows = list.body && Array.isArray(list.body.data) ? list.body.data : [];
+  const surviving = rows.filter((row) => row.propertyId === this.ledgerProperty.id);
+  assert.deepStrictEqual(
+    surviving,
+    [],
+    `the cascade must remove every entry of ${this.ledgerProperty.id}, found: ` +
+      surviving.map((row) => `${row.id} (${row.description})`).join(', ')
+  );
+  for (const entry of this.ledgerPropertyEntries) {
+    assert.ok(
+      !rows.some((row) => row.id === entry.id),
+      `the entry ${entry.id} must be gone with its property`
+    );
+  }
+  console.log(
+    `[properties] the property and its ${this.ledgerPropertyEntries.length} ledger entr(ies) were removed by the cascade`
+  );
+});
+
+Then("another property's entries remain", async function () {
+  const entries = await this.fetchTransactionsListQuiet();
+  const rows = entries.body && Array.isArray(entries.body.data) ? entries.body.data : [];
+  const surviving = rows.find((row) => row.id === this.otherLedgerEntry.id);
+  assert.ok(surviving, `the other property's entry ${this.otherLedgerEntry.id} must remain`);
+  assert.strictEqual(
+    surviving.propertyId,
+    this.otherLedgerProperty.id,
+    "the surviving entry must still hang from the other property"
+  );
+
+  const properties = await this.fetchPropertiesListQuiet();
+  const propertyRows = properties.body && Array.isArray(properties.body.data) ? properties.body.data : [];
+  assert.ok(
+    propertyRows.some((row) => row.id === this.otherLedgerProperty.id),
+    'the other property itself must remain'
+  );
+});

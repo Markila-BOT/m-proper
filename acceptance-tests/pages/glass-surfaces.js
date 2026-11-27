@@ -81,21 +81,25 @@ function populatedLedgerEntries(count = 60, propertyId = 'all') {
   return entries;
 }
 
-async function seedLedger(page, count = 60, propertyId = 'all') {
-  await ledgerView.seedTransactions(page, populatedLedgerEntries(count, propertyId));
-}
-
 async function openLedger(page) {
   await shell.open(page);
   await ledgerView.open(page);
 }
 
 // Seeds and renders: the ledger the chrome floats over, at the measured
-// viewport. Idempotent — reload after seeding so the app mounts against
-// the stored book (the storage hook reads at mount).
-async function renderPopulatedLedger(page, { count = 60, propertyId = 'all' } = {}) {
+// viewport. The rows are created through the owner-scoped API — the ledger
+// is server-backed — so the caller supplies the seeding callback (the
+// scenario's World owns the identity and the After-hook cleanup). The page
+// is reloaded after seeding so the view fetches the complete book.
+async function renderPopulatedLedger(page, { count = 60, propertyId = 'all', seed } = {}) {
+  if (typeof seed !== 'function') {
+    throw new Error(
+      'renderPopulatedLedger needs an API seeding callback: the ledger is server-backed ' +
+        'and browser storage is never its source.'
+    );
+  }
   await shell.open(page);
-  await seedLedger(page, count, propertyId);
+  await seed(populatedLedgerEntries(count, propertyId));
   await page.reload({ waitUntil: 'networkidle' });
   await ledgerView.open(page);
   await page.locator(`${TOTALS} p`).first().waitFor({ state: 'visible', timeout: WAIT_MS });
@@ -933,7 +937,6 @@ module.exports = {
   SHELL_PANE,
   openSession,
   setViewport,
-  seedLedger,
   populatedLedgerEntries,
   openLedger,
   renderPopulatedLedger,

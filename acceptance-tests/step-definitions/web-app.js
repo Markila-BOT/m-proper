@@ -19,11 +19,13 @@ const assert = require('node:assert/strict');
 const { Given, When, Then } = require('@cucumber/cucumber');
 
 const { state, waitFor, probeTcpPort } = require('../support/harness');
+const { assertTransactionRow } = require('../support/api-shapes');
 const { requirePage } = require('../pages/browser');
 const shell = require('../pages/app-shell');
 const propertiesView = require('../pages/properties-view');
 const addPropertyModal = require('../pages/add-property-modal');
 const ledgerView = require('../pages/ledger-view');
+const transactionForm = require('../pages/transaction-form');
 const signInPage = require('../pages/sign-in');
 const authState = require('../support/auth-state');
 const authTokens = require('../support/auth-tokens');
@@ -155,25 +157,36 @@ Then('it no longer appears in the list', async function () {
   await shell.expectSidebarPropertyAbsent(page, this.subjectPropertyName);
 });
 
-// --- Transactions survive reload ---
+// --- Transactions survive reload (superseded by server-transactions) ---
+//
+// The main spec's client-side requirement is removed by the active
+// server-transactions delta, so this scenario is excluded from the
+// effective run. Its steps are kept honest anyway: the ledger is now
+// seeded and read through the API as the owner, exactly as every ledger
+// scenario is.
 
 Given('the user has recorded transactions and reloads the application', async function () {
   const page = requirePage(this);
-  await shell.open(page);
-  // A realistic entry shaped like web/src/types/transactions.ts, recorded
-  // into the app's own client-side transaction store from the page.
-  const list = await this.fetchPropertiesListQuiet();
-  const property = list.body && Array.isArray(list.body.data) ? list.body.data[0] : null;
-  this.recordedTransaction = {
-    id: `acceptance-probe-${Date.now()}`,
+  const probe = await this.postProbeProperty({ address: 'Acceptance Probe Way Reload UI' });
+  assert.ok(
+    probe.status === 201 && probe.body && probe.body.data && probe.body.data.id,
+    `arrangement failed: the landlord's property was not created (${probe.status})`
+  );
+  const created = await this.postProbeTransaction({
+    propertyId: probe.body.data.id,
     date: '2026-11-05',
     description: 'Probe rent collection November',
-    category: 'Rent',
+    category: 'Rental Income',
     amount: 12500,
     type: 'income',
-    property: property ? property.id : 'all',
-  };
-  await ledgerView.seedTransactions(page, [this.recordedTransaction]);
+  });
+  const body = created.body;
+  assert.ok(
+    created.status === 201 && body && body.data && body.data.id,
+    `arrangement failed: the entry was not recorded through the API (${created.status})`
+  );
+  this.recordedTransaction = body.data;
+  await shell.open(page);
   await shell.reload(page);
 });
 
@@ -181,11 +194,17 @@ Then('those transactions are still available in the UI', async function () {
   const page = requirePage(this);
   await ledgerView.open(page);
   await ledgerView.expectTransactionVisible(page, this.recordedTransaction);
-  // Still in the app's own store, not just in the DOM.
-  const stored = await ledgerView.storedTransactions(page);
+  // Available because the server holds them, not because a browser store did.
+  const rows = await this.fetchTransactionsListQuiet();
   assert.ok(
-    Array.isArray(stored) && stored.some((entry) => entry.id === this.recordedTransaction.id),
-    'the recorded transaction must still be in the app’s transaction store after the reload'
+    Array.isArray(rows.body && rows.body.data) &&
+      rows.body.data.some((entry) => entry.id === this.recordedTransaction.id),
+    'the recorded transaction must be read back from the server after the reload'
+  );
+  assert.strictEqual(
+    await ledgerView.storedTransactions(page),
+    null,
+    'the ledger must not keep a browser-side copy of the entries'
   );
 });
 
@@ -221,46 +240,30 @@ Given('the ledger showing its transactions', async function () {
 });
 
 async function seedLedger(world) {
-  // Record realistic entries into the app's own transaction store from the
-  // page (deterministic arrangement — the scenario's red must come from the
-  // missing feature, never from a flaky recording flow), then show them in
-  // the ledger.
+  // Arrange realistic entries through the API as the signed-in owner — the
+  // same path every ledger scenario uses — then show them in the ledger.
+  // Nothing is written to browser storage: the ledger is server-backed.
   const page = requirePage(world);
+  const probe = await world.postProbeProperty({ address: 'Acceptance Probe Way Ledger Balance' });
+  assert.ok(
+    probe.status === 201 && probe.body && probe.body.data && probe.body.data.id,
+    `arrangement failed: the ledger's property was not created (${probe.status})`
+  );
+  const propertyId = probe.body.data.id;
+  world.ledgerEntries = [];
+  for (const overrides of [
+    { date: '2026-10-05', amount: 10000, type: 'income', category: 'Rental Income' },
+    { date: '2026-11-05', amount: 12000, type: 'income', category: 'Rental Income' },
+    { date: '2026-11-10', amount: 2500, type: 'expense', category: 'Maintenance & Repairs' },
+  ]) {
+    const created = await world.postProbeTransaction({ propertyId, ...overrides });
+    assert.ok(
+      created.status === 201 && created.body && created.body.data && created.body.data.id,
+      `arrangement failed: a ledger entry was not created (${created.status})`
+    );
+    world.ledgerEntries.push(created.body.data);
+  }
   await shell.open(page);
-  const list = await world.fetchPropertiesListQuiet();
-  const property = list.body && Array.isArray(list.body.data) ? list.body.data[0] : null;
-  const propertyId = property ? property.id : 'all';
-  const stamp = Date.now();
-  world.ledgerEntries = [
-    {
-      id: `probe-ledger-${stamp}-1`,
-      date: '2026-10-05',
-      description: 'Probe rent October',
-      category: 'Rent',
-      amount: 10000,
-      type: 'income',
-      property: propertyId,
-    },
-    {
-      id: `probe-ledger-${stamp}-2`,
-      date: '2026-11-05',
-      description: 'Probe rent November',
-      category: 'Rent',
-      amount: 12000,
-      type: 'income',
-      property: propertyId,
-    },
-    {
-      id: `probe-ledger-${stamp}-3`,
-      date: '2026-11-10',
-      description: 'Probe repair November',
-      category: 'Maintenance',
-      amount: 2500,
-      type: 'expense',
-      property: propertyId,
-    },
-  ];
-  await ledgerView.seedTransactions(page, world.ledgerEntries);
   await ledgerView.open(page);
   const displayed = await ledgerView.displayedTransactionDescriptions(page);
   for (const entry of world.ledgerEntries) {
@@ -1189,21 +1192,31 @@ Given('a signed-in landlord with properties and a ledger on screen', async funct
   this.landlordProperty = owned.body.data;
   this.createdProperties.push({ id: this.landlordProperty.id, subject: { storageState: session.storageState } });
 
-  // A ledger on screen: entries in the app's own store, then shown in the
-  // Transactions view. The description is unique so a flash is detectable.
+  // A ledger on screen: an entry recorded through the API with this
+  // landlord's own cookie session, then shown in the Transactions view. The
+  // description is unique so a flash is detectable. The row is registered
+  // for the After hook's ledger sweep with the same state that created it.
   this.ledgerMarker = `Acceptance previous account ledger ${Date.now()}`;
-  this.ledgerEntries = [
+  const recorded = await api.postTransaction(
     {
-      id: `probe-signout-${Date.now()}`,
+      propertyId: this.landlordProperty.id,
       date: '2026-11-05',
       description: this.ledgerMarker,
-      category: 'Rent',
-      amount: 4200,
+      category: 'Rental Income',
       type: 'income',
-      property: this.landlordProperty.id,
+      amount: 4200,
     },
-  ];
-  await ledgerView.seedTransactions(this.landlordPage, this.ledgerEntries);
+    { storageState: session.storageState }
+  );
+  assert.ok(
+    recorded.status === 201 && recorded.body && recorded.body.data && recorded.body.data.id,
+    `arrangement failed: the landlord's ledger entry was not recorded (HTTP ${recorded.status})`
+  );
+  this.createdTransactions.push({
+    id: recorded.body.data.id,
+    subject: { storageState: session.storageState },
+  });
+  this.ledgerEntries = [recorded.body.data];
   await shell.reload(this.landlordPage);
   await shell.waitForSidebarProperties(this.landlordPage);
   await shell.expectSidebarProperty(this.landlordPage, this.landlordProperty.name);
@@ -1254,31 +1267,18 @@ Then('the visible ledger, property list, and cached queries are cleared', async 
     `the selected-property storage entry (${LEDGER_PROPERTY_SELECTION_KEY}) must be removed, found "${selection}"`
   );
 
-  // The ledger's storage is the one piece this change deliberately leaves
-  // alone: design §6 (and task 5.2) defer re-keying, importing, and retiring
-  // the local ledger to server-transactions. What must not survive is the
-  // per-account shape; the legacy device-scoped key is the recorded interim
-  // risk, and the harness clears it between scenarios.
+  // The ledger is server-backed now: nothing in this browser is the book,
+  // and no ledger key may survive the sign-out. The selected-property entry
+  // was asserted above; the ledger's own keys must be gone too.
   const transactionKeys = await ledgerView.storedTransactionKeys(page);
-  const perAccountKeys = transactionKeys.filter((key) => key !== ledgerView.STORAGE_KEY);
   assert.deepStrictEqual(
-    perAccountKeys,
+    transactionKeys,
     [],
-    `no per-account ledger key may survive sign-out, found: ${perAccountKeys.join(', ')}`
+    `no landlord-transactions* key may survive sign-out, found: ${transactionKeys.join(', ')}`
   );
-  if (transactionKeys.includes(ledgerView.STORAGE_KEY)) {
-    // Still there by design — assert it is the device ledger's own entry, not
-    // a half-cleared or foreign shape.
-    const deviceEntries = await ledgerView.storedTransactions(page);
-    assert.ok(
-      Array.isArray(deviceEntries),
-      'the surviving legacy ledger key must still hold the device ledger’s entry array'
-    );
-  }
   console.log(
-    `[web-app] sign-out cleared the visible ledger, the property list, and the selected property; ` +
-      `the legacy device ledger key (${transactionKeys.join(', ') || 'none'}) is deferred to server-transactions — ` +
-      'design §6 records that a second landlord on this browser can still read it until that change lands'
+    '[web-app] sign-out cleared the visible ledger, the property list, the selected property, ' +
+      'and left no browser ledger key — the ledger lives on the server'
   );
 
   // The query cache is empty: the next account's first load is a fresh server
@@ -1346,3 +1346,813 @@ Then("the next account does not see the previous landlord's data flash on screen
   console.log('[web-app] the next account’s first paint carried none of the previous landlord’s data');
 });
 
+
+// ===========================================================================
+// server-transactions: the server-backed ledger and the retired local ledger
+// ===========================================================================
+//
+// The web-app delta's scenarios, one rule at a time:
+//
+//   - the ledger is read from the server after a reload, and its totals,
+//     running balance, sorting, filters, and export derive from those rows,
+//   - a failed fetch is the unreachable state, never the empty state, and
+//     the offered retry recovers,
+//   - a failed create keeps the form and reuses the line's id on retry,
+//   - a failed delete keeps the row and names the failure inline,
+//   - the undo window lives in memory, so a reload ends it,
+//   - another device's load sees the committed deletion, while the first
+//     session's in-memory snapshot is untouched,
+//   - the populated legacy ledger is exported and discarded (the download is
+//     captured and its rows read), and the malformed one is never imported.
+//
+// Every entry and property here is created through the authenticated API and
+// removed by the After hook (list-and-delete), never through browser storage.
+// The two legacy-notice scenarios are the only ones that seed the retired
+// key; they clear it themselves and the storage sweep still names survivors.
+
+const PESO = new Intl.NumberFormat('en-US', {
+  style: 'currency',
+  currency: 'PHP',
+  minimumFractionDigits: 2,
+  maximumFractionDigits: 2,
+});
+
+// Arrangement: an owned property, created through the API as the signed-in
+// owner. The After hook deletes it (and the cascade takes nothing extra).
+async function arrangeLedgerProperty(world, address) {
+  const created = await world.postProbeProperty({ address });
+  assert.ok(
+    created.status === 201 && created.body && created.body.data && created.body.data.id,
+    `arrangement failed: the ledger's property was not created (HTTP ${created.status})`
+  );
+  return created.body.data;
+}
+
+// Arrangement: a ledger entry through the API as the signed-in owner.
+async function arrangeLedgerEntry(world, overrides) {
+  const created = await world.postProbeTransaction(overrides);
+  assert.ok(
+    created.status === 201 && created.body && created.body.data && created.body.data.id,
+    `arrangement failed: the ledger entry was not created (HTTP ${created.status})`
+  );
+  return assertTransactionRow(created.body.data, { label: 'arranged ledger entry' });
+}
+
+// The owner's complete fetched ledger, read through the API (unrecorded).
+async function ownerLedgerRows(world) {
+  const response = await world.fetchTransactionsListQuiet();
+  const body = response.body;
+  assert.ok(
+    response.status === 200 && body && body.success === true && Array.isArray(body.data),
+    'the owner’s ledger must be readable through the API'
+  );
+  for (const row of body.data) assertTransactionRow(row, { label: 'the owner’s ledger' });
+  return body.data;
+}
+
+// The book's accumulation in the order the API returned it (date then id),
+// which is the order the sheet's rail audits. Rounded to the cent because
+// the rail prints money to two decimals.
+function expectedBalancesByDescription(rows) {
+  const balances = new Map();
+  let running = 0;
+  for (const row of rows) {
+    running += row.type === 'income' ? row.amount : -row.amount;
+    balances.set(row.description, Number(running.toFixed(2)));
+  }
+  return balances;
+}
+
+function sumsOf(rows) {
+  let income = 0;
+  let expenses = 0;
+  for (const row of rows) {
+    if (row.type === 'income') income += row.amount;
+    else expenses += row.amount;
+  }
+  return {
+    income: Number(income.toFixed(2)),
+    expenses: Number(expenses.toFixed(2)),
+    net: Number((income - expenses).toFixed(2)),
+  };
+}
+
+// --- The ledger lists the owner's entries after a reload ---
+
+When('the landlord reloads the ledger', async function () {
+  const page = requirePage(this);
+  await shell.open(page);
+  await ledgerView.open(page);
+  // The ledger page itself is reloaded: the rows must come back from the
+  // server, not from anything the document held.
+  await shell.reload(page);
+  await page
+    .locator('main')
+    .getByRole('heading', { name: /Transactions/ })
+    .first()
+    .waitFor({ state: 'visible', timeout: 20_000 });
+});
+
+Then('the entries are listed from the server', async function () {
+  const page = requirePage(this);
+  const rows = await ownerLedgerRows(this);
+  for (const entry of this.reloadEntries) {
+    assert.ok(
+      rows.some((row) => row.id === entry.id),
+      `the entry ${entry.id} must be listed by the API after the reload`
+    );
+    await ledgerView.expectTransactionVisible(page, entry);
+  }
+  assert.strictEqual(
+    await ledgerView.storedTransactions(page),
+    null,
+    'the ledger must be read from the server, never from browser storage'
+  );
+});
+
+Then('the totals, running balance, sorting, filters, and export reflect those rows', async function () {
+  const page = requirePage(this);
+  const rows = await ownerLedgerRows(this);
+
+  // The totals strip totals the displayed slice — at rest, the whole book.
+  const sums = sumsOf(rows);
+  const stripText = await ledgerView.totalsStrip(page).innerText();
+  for (const [label, value] of [
+    ['income', sums.income],
+    ['expenses', sums.expenses],
+    ['net', sums.net],
+  ]) {
+    assert.ok(
+      stripText.includes(PESO.format(value)),
+      `the totals strip must print the ${label} (${PESO.format(value)}), saw: "${stripText.trim()}"`
+    );
+  }
+
+  // The running balance: the book's own accumulation, per displayed row.
+  const byDescription = expectedBalancesByDescription(rows);
+  const displayed = await ledgerView.displayedTransactionDescriptions(page);
+  const balances = await ledgerView.balanceColumnValues(page);
+  assert.deepStrictEqual(
+    balances,
+    displayed.map((description) => byDescription.get(description)),
+    'the running balance must accumulate over the fetched rows in the displayed order'
+  );
+
+  // Sorting: one Date click flips the sheet to newest-first.
+  await ledgerView.sortByColumn(page, 'Date');
+  const dateByDescription = new Map(rows.map((row) => [row.description, row.date]));
+  const sortedDates = (await ledgerView.displayedTransactionDescriptions(page)).map((description) =>
+    dateByDescription.get(description)
+  );
+  for (let index = 1; index < sortedDates.length; index += 1) {
+    assert.ok(
+      sortedDates[index - 1] >= sortedDates[index],
+      `one Date click must display newest-first (saw ${sortedDates.join(', ')})`
+    );
+  }
+
+  // Filters: the search narrows the sheet to the matching row and says how
+  // many of the book it shows.
+  const target = rows[0];
+  await ledgerView.search(page, target.description);
+  assert.deepStrictEqual(
+    await ledgerView.displayedTransactionDescriptions(page),
+    [target.description],
+    'the search filter must display exactly the matching entry'
+  );
+  const caption = (await page.locator('main header p').first().innerText()).trim();
+  assert.strictEqual(
+    caption,
+    `1 of ${rows.length} entries`,
+    'the count caption must name the displayed slice against the book'
+  );
+  await ledgerView.clearSearch(page);
+  await ledgerView.expectTransactionVisible(page, target);
+
+  // Export: the header writes the displayed (unfiltered) book as CSV.
+  const { filename, content } = await ledgerView.exportLedgerCsv(page);
+  assert.match(filename, /^landlord-ledger-all-entries-.*\.csv$/, `unexpected export name: ${filename}`);
+  const lines = content.split(/\r?\n/);
+  assert.strictEqual(lines[0], 'Date,Description,Category,Type,Amount,Property', 'the export header');
+  assert.strictEqual(
+    lines.length,
+    rows.length + 1,
+    `the export must carry one line per fetched row (${lines.length} lines for ${rows.length} rows)`
+  );
+  for (const row of rows) {
+    assert.ok(
+      content.includes(row.description),
+      `the export must carry the fetched row "${row.description}"`
+    );
+  }
+  console.log(
+    `[web-app] ${rows.length} fetched row(s) drove the totals, rail, sort, filters, and the export`
+  );
+});
+
+// --- A failed fetch is never the empty state ---
+
+Given('the API cannot be reached', async function () {
+  // Arrangement precedes the break: a property and an entry the retry can
+  // recover to, created through the API while it is still reachable.
+  this.unreachableProperty = await arrangeLedgerProperty(
+    this,
+    'Acceptance Probe Way Ledger Unreachable'
+  );
+  this.unreachableEntry = await arrangeLedgerEntry(this, {
+    propertyId: this.unreachableProperty.id,
+    date: '2026-03-02',
+    description: `${this.unreachableProperty.name} rent`,
+    category: 'Rental Income',
+    type: 'income',
+    amount: 310.25,
+  });
+
+  // The failure is the test's own, and it is observable: every ledger
+  // request the page makes is aborted before it leaves the browser.
+  this.abortedLedgerRequests = [];
+  const page = requirePage(this);
+  await ledgerView.breakTransactionsReachability(page, {
+    onAbort: (request) => this.abortedLedgerRequests.push(request),
+  });
+  await shell.open(page);
+});
+
+When('the ledger loads', async function () {
+  const page = requirePage(this);
+  await ledgerView.open(page);
+  await ledgerView.expectUnreachableLedgerState(page);
+  await ledgerView.expectUnreachableLedgerStripState(page);
+  await waitFor(
+    () => this.abortedLedgerRequests.some((request) => request.method === 'GET'),
+    {
+      timeoutMs: 20_000,
+      intervalMs: 100,
+      label: 'a ledger read aborted by the test',
+    }
+  );
+});
+
+Then('the unreachable state names the failure and offers a retry', async function () {
+  const page = requirePage(this);
+  const sheet = await ledgerView.expectUnreachableLedgerState(page);
+  const strip = await ledgerView.expectUnreachableLedgerStripState(page);
+
+  for (const [label, state] of [
+    ['the sheet', sheet],
+    ['the totals strip', strip],
+  ]) {
+    const line = (await state.innerText()).trim();
+    assert.match(line, /unreachab/i, `${label}'s state must name the problem`);
+    assert.match(line, /try again|retry/i, `${label}'s state must name the recovery`);
+    assert.strictEqual(
+      await state.getAttribute('role'),
+      'status',
+      `${label}'s state must announce itself as a status`
+    );
+  }
+  await ledgerView.totalsStrip(page)
+    .getByRole('button', { name: 'Try again', exact: true })
+    .waitFor({ state: 'visible', timeout: 20_000 });
+});
+
+Then('the empty state is not shown', async function () {
+  const page = requirePage(this);
+
+  // While the fetch fails, the sheet and strip say so and print no claim of
+  // emptiness: no "No entries" line, no ₱0.00 figure.
+  assert.strictEqual(
+    await page.locator('main').getByText('No entries', { exact: true }).count(),
+    0,
+    'the empty state must never stand in for a failed fetch'
+  );
+  assert.strictEqual(
+    await ledgerView.entryRows(page).count(),
+    0,
+    'a failed fetch must not print entry rows'
+  );
+  const stripText = await ledgerView.totalsStrip(page).innerText();
+  assert.ok(
+    !stripText.includes('₱'),
+    `the strip must print no money figure while the fetch fails, saw: "${stripText.trim()}"`
+  );
+
+  // The offered retry is a real recovery: lift the break, press it, and the
+  // entry the API holds appears.
+  await ledgerView.restoreTransactionsReachability(page);
+  await ledgerView.totalsStrip(page)
+    .getByRole('button', { name: 'Try again', exact: true })
+    .click();
+  await ledgerView.expectTransactionVisible(page, this.unreachableEntry);
+  await waitFor(
+    async () => (await ledgerView.totalsStrip(page).innerText()).includes('₱'),
+    {
+      timeoutMs: 20_000,
+      intervalMs: 100,
+      label: 'the totals strip to print money after the retry',
+    }
+  );
+  console.log('[web-app] a failed ledger fetch mounted the unreachable state; the retry recovered the rows');
+});
+
+// --- A failed create keeps the form populated ---
+
+When('the landlord submits a new entry', async function () {
+  const page = requirePage(this);
+
+  // The line the form will hold: a probe description and the arranged
+  // property, with every field filled so a lost value is observable.
+  this.pendingFormEntry = {
+    type: 'income',
+    propertyName: this.unreachableProperty.name,
+    date: '2026-04-01',
+    description: `${this.unreachableProperty.name} deposit`,
+    category: 'Rental Income',
+    amount: 845.5,
+  };
+  this.probeTransactionDescriptions.push(this.pendingFormEntry.description);
+
+  this.createAttemptBodies = [];
+  page.on('request', (request) => {
+    if (request.method() !== 'POST' || !ledgerView.isTransactionsUrl(request.url())) return;
+    try {
+      this.createAttemptBodies.push(request.postDataJSON());
+    } catch {
+      /* a body the test cannot read proves nothing here */
+    }
+  });
+
+  await transactionForm.open(page);
+  await transactionForm.fill(page, this.pendingFormEntry);
+  await transactionForm.submit(page);
+  await transactionForm.expectInlineError(page);
+  await waitFor(() => this.abortedLedgerRequests.some((request) => request.method === 'POST'), {
+    timeoutMs: 20_000,
+    intervalMs: 100,
+    label: 'the create refused by the test',
+  });
+});
+
+Then('the form keeps its values', async function () {
+  const page = requirePage(this);
+  const entry = this.pendingFormEntry;
+  await transactionForm.expectOpen(page);
+  const values = await transactionForm.values(page);
+
+  assert.strictEqual(values.description, entry.description, 'the description must survive the failure');
+  assert.strictEqual(values.amount, String(entry.amount), 'the amount must survive the failure');
+  assert.strictEqual(values.date, entry.date, 'the date must survive the failure');
+  assert.strictEqual(values.category, entry.category, 'the chosen category must survive the failure');
+  assert.match(values.property, new RegExp(entry.propertyName.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')),
+    'the chosen property must survive the failure');
+  assert.strictEqual(values.type, 'income', 'the chosen type must survive the failure');
+  assert.strictEqual(await transactionForm.descriptionInput(page).inputValue(), entry.description);
+});
+
+Then('an inline error names the failure and the recovery', async function () {
+  const page = requirePage(this);
+  const message = await transactionForm.expectInlineError(page, /not recorded/i);
+  assert.match(message, /unreachable|try again/i, 'the inline error must name the recovery');
+
+  // Prove the recovery: the route is lifted, Record is pressed again, and
+  // the retry sends the very id the first attempt minted — the server then
+  // holds exactly one row under that id.
+  assert.ok(this.createAttemptBodies.length >= 1, 'the failed create must have sent a request');
+  const firstBody = this.createAttemptBodies[0];
+  await ledgerView.restoreTransactionsReachability(page);
+
+  const responseSeen = page.waitForResponse(
+    (response) =>
+      response.request().method() === 'POST' && ledgerView.isTransactionsUrl(response.url()),
+    { timeout: 20_000 }
+  );
+  await transactionForm.submit(page);
+  const response = await responseSeen;
+  assert.strictEqual(response.status(), 201, `the retry must create the row (got ${response.status()})`);
+  const body = await response.json();
+  assert.ok(body && body.data && body.data.id, 'the retry must answer with the created row');
+  assert.strictEqual(body.data.id, firstBody.id, 'the retry must reuse the line’s original id');
+  await transactionForm.expectClosed(page);
+
+  assert.strictEqual(this.createAttemptBodies.length, 2, 'the retry is one more request, no twins');
+  assert.strictEqual(
+    this.createAttemptBodies[1].id,
+    firstBody.id,
+    'both attempts must carry the same client id'
+  );
+  this.createdTransactionIds.push(body.data.id);
+
+  const rows = await ownerLedgerRows(this);
+  const matching = rows.filter((row) => row.id === firstBody.id);
+  assert.strictEqual(matching.length, 1, `the id ${firstBody.id} must be held once, found ${matching.length}`);
+  assert.strictEqual(matching[0].description, this.pendingFormEntry.description);
+  console.log('[web-app] a failed create kept every field and the retry created one row under the same id');
+});
+
+// --- A failed delete keeps the row ---
+
+Given('the API refuses the delete', async function () {
+  const property = await arrangeLedgerProperty(this, 'Acceptance Probe Way Ledger Delete Failure');
+  this.deleteTargetEntry = await arrangeLedgerEntry(this, {
+    propertyId: property.id,
+    date: '2026-03-16',
+    description: `${property.name} utilities`,
+    category: 'Utilities',
+    type: 'expense',
+    amount: 64.5,
+  });
+
+  const page = requirePage(this);
+  await shell.open(page);
+  await ledgerView.open(page);
+  await ledgerView.expectTransactionVisible(page, this.deleteTargetEntry);
+
+  // Only the delete is refused; the reads stay up so the row can be shown.
+  this.abortedLedgerRequests = [];
+  await ledgerView.breakTransactionsReachability(page, {
+    methods: ['DELETE'],
+    onAbort: (request) => this.abortedLedgerRequests.push(request),
+  });
+});
+
+When('the landlord deletes an entry', async function () {
+  const page = requirePage(this);
+  await ledgerView.confirmDeleteEntry(page, this.deleteTargetEntry.description);
+  await waitFor(() => this.abortedLedgerRequests.some((request) => request.method === 'DELETE'), {
+    timeoutMs: 20_000,
+    intervalMs: 100,
+    label: 'the delete refused by the test',
+  });
+});
+
+Then('the row remains visible', async function () {
+  const page = requirePage(this);
+  await ledgerView.expectTransactionVisible(page, this.deleteTargetEntry);
+  assert.ok(
+    (await ledgerView.displayedTransactionDescriptions(page)).includes(this.deleteTargetEntry.description),
+    'the refused delete must leave its row in the sheet'
+  );
+  const rows = await ownerLedgerRows(this);
+  assert.ok(
+    rows.some((row) => row.id === this.deleteTargetEntry.id),
+    'the refused delete must leave the row on the server too'
+  );
+});
+
+Then('an error names the failure', async function () {
+  const page = requirePage(this);
+  const alert = page.locator('main').getByRole('alert').filter({ hasText: /not deleted/i }).first();
+  await alert.waitFor({ state: 'visible', timeout: 20_000 });
+  const message = (await alert.innerText()).trim();
+  assert.match(message, /still in the book/i, 'the error must say the row was kept');
+  console.log('[web-app] a refused delete kept its row and printed the failure inline');
+});
+
+// --- The undo window ends with a reload ---
+
+Given('a landlord deleted an entry', async function () {
+  const property = await arrangeLedgerProperty(this, 'Acceptance Probe Way Ledger Undo');
+  this.deletedEntry = await arrangeLedgerEntry(this, {
+    propertyId: property.id,
+    date: '2026-03-17',
+    description: `${property.name} rent March`,
+    category: 'Rental Income',
+    type: 'income',
+    amount: 210.75,
+  });
+
+  const page = requirePage(this);
+  await shell.open(page);
+  await ledgerView.open(page);
+  await ledgerView.expectTransactionVisible(page, this.deletedEntry);
+
+  // The other device's signed-in session is warmed before the deletion, so
+  // the only work inside the five-second window is its own load of the
+  // ledger. It sees the row first, which makes the deletion observable.
+  this.extraContext = await authState.newContextForIdentity(state.browser, {
+    origin: state.webBaseUrl,
+    identity: 'primary',
+  });
+  this.observerPage = await this.extraContext.newPage();
+  await shell.open(this.observerPage);
+  await ledgerView.open(this.observerPage);
+  await ledgerView.expectTransactionVisible(this.observerPage, this.deletedEntry);
+
+  // The delete commits at once and opens the in-memory five-second window.
+  await ledgerView.deleteEntry(page, this.deletedEntry.description);
+});
+
+When('the landlord reloads the page before restoring it', async function () {
+  const page = requirePage(this);
+  await shell.reload(page);
+  await page
+    .locator('main')
+    .getByRole('heading', { name: /Transactions/ })
+    .first()
+    .waitFor({ state: 'visible', timeout: 20_000 });
+});
+
+Then('the entry remains deleted', async function () {
+  const page = requirePage(this);
+  const rows = await ownerLedgerRows(this);
+  assert.ok(
+    !rows.some((row) => row.id === this.deletedEntry.id),
+    `the deleted entry ${this.deletedEntry.id} must stay gone on the server`
+  );
+  assert.ok(
+    !(await ledgerView.displayedTransactionDescriptions(page)).includes(this.deletedEntry.description),
+    'the reloaded ledger must not display the deleted entry'
+  );
+});
+
+Then('no undo is offered', async function () {
+  const page = requirePage(this);
+  const offer = await ledgerView.countUndoOffer(page);
+  assert.strictEqual(offer.undo, 0, 'a reload must drop the undo snapshot');
+  assert.strictEqual(offer.deletedLine, 0, 'a reload must drop the "Entry deleted" line');
+});
+
+// --- Another device sees the deletion immediately ---
+
+When('another signed-in session loads the ledger', async function () {
+  assert.ok(this.observerPage, 'the other signed-in session must have been warmed');
+  await shell.reload(this.observerPage);
+  await this.observerPage
+    .locator('main')
+    .getByRole('heading', { name: /Transactions/ })
+    .first()
+    .waitFor({ state: 'visible', timeout: 20_000 });
+});
+
+Then('it does not list the entry', async function () {
+  const displayed = await ledgerView.displayedTransactionDescriptions(this.observerPage);
+  assert.ok(
+    !displayed.includes(this.deletedEntry.description),
+    'the other signed-in session must not list the committed deletion'
+  );
+  const rows = await ownerLedgerRows(this);
+  assert.ok(
+    !rows.some((row) => row.id === this.deletedEntry.id),
+    'the deletion is committed on the server, not only in the first document'
+  );
+});
+
+Then('the first session still holds the undo snapshot', async function () {
+  const page = requirePage(this);
+  await ledgerView.expectUndoOffered(page);
+  console.log('[web-app] the committed delete reached another session; the first session’s undo stayed in memory');
+});
+
+// --- A populated legacy ledger is exported and discarded ---
+
+Given('the browser holds entries from the old local ledger', async function () {
+  // The exemption: this scenario may write the retired key, and it clears
+  // it itself (the After sweep still runs and names any survivor).
+  this.legacyLedgerExempt = true;
+  this.legacyProperty = await arrangeLedgerProperty(this, 'Acceptance Probe Way Legacy Export');
+  const stamp = Date.now();
+  this.legacyEntries = [
+    {
+      id: `probe-legacy-${stamp}-1`,
+      date: '2026-09-01',
+      description: 'Old ledger rent September',
+      category: 'Rental Income',
+      type: 'income',
+      amount: 1234.5,
+      property: this.legacyProperty.id,
+    },
+    {
+      id: `probe-legacy-${stamp}-2`,
+      date: '2026-09-08',
+      description: 'Old ledger repair September',
+      category: 'Maintenance & Repairs',
+      type: 'expense',
+      amount: 89.25,
+      property: this.legacyProperty.id,
+    },
+  ];
+
+  const page = requirePage(this);
+  await shell.open(page);
+  await ledgerView.seedLegacyLedger(page, this.legacyEntries, { exempt: this.legacyLedgerExempt });
+  assert.deepStrictEqual(
+    await ledgerView.storedTransactions(page),
+    this.legacyEntries,
+    'the browser must hold the old ledger before the notice reads it'
+  );
+});
+
+When('the landlord opens the ledger', async function () {
+  await ledgerView.open(requirePage(this));
+});
+
+Then('the app offers a legacy CSV export and states that the entries are not imported', async function () {
+  const page = requirePage(this);
+  const notice = await ledgerView.expectLegacyNotice(page, 'readable');
+  const text = await notice.innerText();
+  assert.match(
+    text,
+    new RegExp(`${this.legacyEntries.length} old entries`),
+    'the notice must name how many old entries the browser holds'
+  );
+  assert.match(text, /not imported/i, 'the notice must state that the entries are not imported');
+  await notice
+    .getByRole('button', { name: 'Export old entries (CSV)', exact: true })
+    .waitFor({ state: 'visible', timeout: 20_000 });
+});
+
+When('the landlord exports and continues', async function () {
+  const page = requirePage(this);
+  this.legacyDownload = await ledgerView.exportLegacyLedger(page);
+});
+
+Then('the old key is cleared', async function () {
+  const page = requirePage(this);
+  assert.strictEqual(
+    await ledgerView.storedLegacyLedgerRaw(page),
+    null,
+    'the export must clear the retired landlord-transactions key'
+  );
+  assert.deepStrictEqual(
+    await ledgerView.storedTransactionKeys(page),
+    [],
+    'no ledger key may survive the export and discard'
+  );
+  assert.strictEqual(
+    await ledgerView.legacyNotice(page).count(),
+    0,
+    'the offer must not return after the discard'
+  );
+});
+
+Then('the server ledger starts empty', async function () {
+  const page = requirePage(this);
+  const { filename, content } = this.legacyDownload;
+  assert.match(filename, /^landlord-legacy-ledger-.*\.csv$/, `unexpected legacy export name: ${filename}`);
+
+  // The downloaded file is the old export: header, then one row per old
+  // entry in its old columns, with the property's printed name.
+  const lines = content.split(/\r?\n/);
+  assert.strictEqual(lines[0], 'Date,Description,Category,Type,Amount,Property', 'the legacy CSV header');
+  assert.strictEqual(
+    lines.length,
+    this.legacyEntries.length + 1,
+    `the legacy CSV must carry one line per old entry, saw ${lines.length} line(s)`
+  );
+  this.legacyEntries.forEach((entry, index) => {
+    const expected = [
+      entry.date,
+      entry.description,
+      entry.category,
+      entry.type,
+      String(entry.amount),
+      this.legacyProperty.name,
+    ].join(',');
+    assert.strictEqual(lines[index + 1], expected, `the legacy CSV row ${index + 1}`);
+  });
+
+  // Nothing was imported: the server ledger is empty, and the sheet shows
+  // no old entry.
+  const rows = await ownerLedgerRows(this);
+  assert.deepStrictEqual(rows, [], 'the server ledger must start empty — the old entries are never imported');
+  assert.deepStrictEqual(
+    await ledgerView.displayedTransactionDescriptions(page),
+    [],
+    'the sheet must not display any old entry'
+  );
+  console.log(
+    `[web-app] the legacy export wrote ${this.legacyEntries.length} row(s) to ${filename}; nothing was imported`
+  );
+});
+
+// --- A malformed legacy ledger is not imported ---
+
+Given('the old local ledger holds unreadable data', async function () {
+  this.legacyLedgerExempt = true;
+  const page = requirePage(this);
+  await shell.open(page);
+  this.malformedLegacyRaw = '{"entries": [ this is not json';
+  await ledgerView.seedLegacyLedgerRaw(page, this.malformedLegacyRaw, {
+    exempt: this.legacyLedgerExempt,
+  });
+  assert.strictEqual(
+    await ledgerView.storedLegacyLedgerRaw(page),
+    this.malformedLegacyRaw,
+    'the browser must hold the unreadable payload before the notice reads it'
+  );
+});
+
+Then('the app says the old data cannot be read', async function () {
+  const page = requirePage(this);
+  const notice = await ledgerView.expectLegacyNotice(page, 'malformed');
+  const text = await notice.innerText();
+  assert.match(text, /cannot be read/i, 'the notice must name the unreadable data');
+  assert.match(text, /not imported/i, 'the notice must state that nothing is imported');
+  assert.strictEqual(
+    await notice.getByRole('button', { name: 'Export old entries (CSV)' }).count(),
+    0,
+    'unreadable data has nothing honest to export'
+  );
+});
+
+Then('nothing is imported', async function () {
+  const page = requirePage(this);
+
+  const rows = await ownerLedgerRows(this);
+  assert.deepStrictEqual(rows, [], 'an unreadable legacy payload must import nothing');
+  assert.deepStrictEqual(
+    await ledgerView.displayedTransactionDescriptions(page),
+    [],
+    'the sheet must not display anything from the unreadable payload'
+  );
+
+  // The explicit discard: the unreadable data can still be cleared, and the
+  // scenario clears its own exempt key before the sweep runs.
+  await ledgerView.discardLegacyLedger(page, { readable: false });
+  assert.strictEqual(
+    await ledgerView.storedLegacyLedgerRaw(page),
+    null,
+    'the explicit discard must clear the unreadable payload'
+  );
+  assert.deepStrictEqual(await ledgerView.storedTransactionKeys(page), []);
+  console.log('[web-app] unreadable legacy data was named, imported nothing, and was discarded explicitly');
+});
+
+// --- The property delete confirmation names the ledger entries ---
+//
+// This Given also arranges the properties capability's cascade scenario: one
+// property with entries (the subject), a second property with its own entry
+// (the contrast that must remain), and a third with none (the zero case).
+
+Given('a property has ledger entries', async function () {
+  this.ledgerProperty = await arrangeLedgerProperty(this, 'Acceptance Probe Way Ledger Cascade');
+  this.ledgerPropertyEntries = [];
+  for (const overrides of [
+    { date: '2026-05-01', amount: 1500, type: 'income', category: 'Rental Income' },
+    { date: '2026-05-02', amount: 220.5, type: 'expense', category: 'Utilities' },
+    { date: '2026-05-03', amount: 310.25, type: 'income', category: 'Late Fees' },
+  ]) {
+    this.ledgerPropertyEntries.push(
+      await arrangeLedgerEntry(this, { propertyId: this.ledgerProperty.id, ...overrides })
+    );
+  }
+
+  this.otherLedgerProperty = await arrangeLedgerProperty(
+    this,
+    'Acceptance Probe Way Ledger Cascade Other'
+  );
+  this.otherLedgerEntry = await arrangeLedgerEntry(this, {
+    propertyId: this.otherLedgerProperty.id,
+    date: '2026-05-04',
+    amount: 99.5,
+    type: 'expense',
+    category: 'Property Insurance',
+  });
+
+  this.zeroLedgerProperty = await arrangeLedgerProperty(
+    this,
+    'Acceptance Probe Way Ledger Cascade Empty'
+  );
+
+  const page = requirePage(this);
+  await shell.open(page);
+  await propertiesView.open(page);
+  await propertiesView.expectProperty(page, this.ledgerProperty.name);
+  await propertiesView.expectProperty(page, this.otherLedgerProperty.name);
+  await propertiesView.expectProperty(page, this.zeroLedgerProperty.name);
+});
+
+When('the operator asks to delete the property', async function () {
+  const page = requirePage(this);
+  this.propertyConfirm = await propertiesView.askDeleteProperty(page, this.ledgerProperty.name);
+});
+
+Then('the confirmation names the ledger entries that will be deleted', async function () {
+  const page = requirePage(this);
+
+  // The count comes from the loaded ledger; wait for it rather than reading
+  // the "still loading" copy as if it were a count.
+  await waitFor(
+    async () => /Its 3 ledger entries will be deleted with it\./i.test(await this.propertyConfirm.innerText()),
+    {
+      timeoutMs: 20_000,
+      intervalMs: 100,
+      label: 'the confirmation to name the property’s three ledger entries',
+    }
+  );
+
+  // The zero case: a property with no entries says so, and never claims a
+  // loss it does not have.
+  await propertiesView.cancelPropertyDelete(page, this.ledgerProperty.name);
+  const zeroConfirm = await propertiesView.askDeleteProperty(page, this.zeroLedgerProperty.name);
+  await waitFor(
+    async () => /No ledger entries are recorded against it\./i.test(await zeroConfirm.innerText()),
+    {
+      timeoutMs: 20_000,
+      intervalMs: 100,
+      label: 'the confirmation to name the empty ledger',
+    }
+  );
+  await propertiesView.cancelPropertyDelete(page, this.zeroLedgerProperty.name);
+  console.log('[web-app] the property confirmation named 3 ledger entries; the empty property claimed none');
+});

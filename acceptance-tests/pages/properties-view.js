@@ -50,6 +50,32 @@ async function propertyNames(page) {
   return titles.map((title) => title.trim()).filter((title) => title.length > 0);
 }
 
+function propertyDeleteConfirm(page, name) {
+  // The inline stamp cluster the register line opens: question, Delete,
+  // Keep, and — since server-transactions — the ledger loss it names.
+  return page
+    .locator('main')
+    .getByRole('heading', { name, exact: true })
+    .locator('xpath=ancestor::tr[1]')
+    .getByRole('group', { name: 'Delete this property?' });
+}
+
+// Ask to delete without committing: the row's control opens the confirm
+// cluster and the caller reads what it says before choosing.
+async function askDeleteProperty(page, name) {
+  const card = await propertyCard(page, name);
+  await card.getByRole('button', { name: 'Delete property' }).click();
+  const confirm = propertyDeleteConfirm(page, name);
+  await confirm.waitFor({ state: 'visible', timeout: 5000 });
+  return confirm;
+}
+
+async function cancelPropertyDelete(page, name) {
+  await propertyDeleteConfirm(page, name)
+    .getByRole('button', { name: 'Keep', exact: true })
+    .click();
+}
+
 async function deleteProperty(page, name) {
   // The trailing-cell delete control, then the inline stamp confirm that
   // appears on the same register line while the delete is in flight.
@@ -80,5 +106,8 @@ module.exports = {
   expectPropertyAbsent,
   propertyNames,
   deleteProperty,
+  askDeleteProperty,
+  cancelPropertyDelete,
+  propertyDeleteConfirm,
   expectUnreachableRegisterState,
 };

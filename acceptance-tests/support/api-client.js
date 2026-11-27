@@ -142,6 +142,23 @@ function getApiHealth(options = {}) {
   return apiFetch('/api/health', options);
 }
 
+// --- the ledger (the transactions capability) ---
+//
+// The routes are owner-scoped exactly like the properties ones: the caller's
+// identity is the cookie session, so these take the same subject options.
+
+function getTransactionsList(options = {}) {
+  return apiFetch('/api/transactions', options);
+}
+
+function postTransaction(payload, options = {}) {
+  return apiFetch('/api/transactions', { ...options, method: 'POST', body: payload });
+}
+
+function deleteTransactionById(id, options = {}) {
+  return apiFetch(`/api/transactions/${encodeURIComponent(id)}`, { ...options, method: 'DELETE' });
+}
+
 // Closes every context this module opened. The After hook closes a scenario's
 // forged jars; AfterAll closes whatever remains (the cached identity jars).
 async function closeAllContexts() {
@@ -166,6 +183,9 @@ module.exports = {
   deletePropertyById,
   deletePropertyWithoutId,
   getApiHealth,
+  getTransactionsList,
+  postTransaction,
+  deleteTransactionById,
   closeAllContexts,
   openContextCount,
 };
