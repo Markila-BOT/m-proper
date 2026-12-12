@@ -401,8 +401,8 @@ Given(
     // real main requirement MODIFIED, so the proof never depends on a change's
     // name — and the probe is removed in the When's finally, before any
     // assertion runs, so a failing assertion cannot leak it into the tree.
-    const requirement = "Client-side transactions retained";
-    const deltaScenario = "Transactions survive reload (superseded probe)";
+    const requirement = "The ledger is server-backed";
+    const deltaScenario = "The superseded probe leaves the ledger to its delta";
     const mainPath = path.join(
       REPO_ROOT,
       "openspec",
@@ -451,16 +451,15 @@ Given(
         "",
         `### Requirement: ${requirement}`,
         "",
-        "Transactions are retained client-side. This throwaway delta exists only",
-        "to prove the supersession mechanism: the suite rewrites this rule,",
-        "extracts the tree, and checks that the main version never reaches the",
-        "runner.",
+        "This throwaway delta exists only to prove the supersession mechanism:",
+        "the suite rewrites this rule, extracts the tree, and checks that the",
+        "main version never reaches the runner.",
         "",
         `#### Scenario: ${deltaScenario}`,
         "",
         "```gherkin",
-        "Given the user has recorded transactions and reloads the application",
-        "Then those transactions are still available in the UI",
+        "Given the suite runs a change-scoped dry run",
+        "Then the main version of this requirement is replaced",
         "```",
         "",
       ].join("\n"),
