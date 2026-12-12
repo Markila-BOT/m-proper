@@ -141,7 +141,12 @@ export default function PropertyModal({ children }: PropertyModalProps) {
               onChange={(e) => handleInputChange('isActive', e.target.checked)}
               className="rounded border-gray-300"
             />
-            <Label htmlFor="isActive">Active Property</Label>
+            {/* The Label is a sibling of its checkbox, so the base rule's
+                label:has(> input) cannot reach it from here; this one Label
+                carries the pointer itself. */}
+            <Label htmlFor="isActive" className="cursor-pointer">
+              Active Property
+            </Label>
           </div>
 
           <div className="flex justify-end pt-4 space-x-2">

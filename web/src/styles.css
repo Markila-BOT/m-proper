@@ -228,6 +228,24 @@
     accent-color: var(--color-print);
   }
 
+  /* The pointer contract (decision 1): every enabled control the app renders
+   * signals clickability, once, in this layer. Zero specificity via :where()
+   * so a utility stays the intentional escape hatch; disabled controls,
+   * aria-disabled controls and non-interactive content are excluded and keep
+   * the reading cursor. Text-field labels keep it too — they are not click
+   * targets under this contract. */
+  :where(
+    button:not(:disabled, [aria-disabled='true']),
+    [role='button']:not([aria-disabled='true']),
+    [role='option']:not([aria-disabled='true'], [data-disabled]),
+    label:has(> input[type='checkbox' i]:not(:disabled)),
+    label:has(> input[type='radio' i]:not(:disabled)),
+    input[type='checkbox' i]:not(:disabled),
+    input[type='radio' i]:not(:disabled)
+  ) {
+    cursor: pointer;
+  }
+
   a {
     color: var(--color-ink);
     text-decoration-color: rgba(46, 94, 78, 0.45);
@@ -235,8 +253,13 @@
     text-underline-offset: 3px;
   }
 
-  a:hover {
-    color: var(--color-print);
+  /* Hover feedback is for pointers that can hover: a coarse pointer must
+   * not latch a hover state after a tap. Tailwind's `hover:` utilities
+   * carry this gate already; the sheet's own styles match it. */
+  @media (hover: hover) {
+    a:hover {
+      color: var(--color-print);
+    }
   }
 
   * {
