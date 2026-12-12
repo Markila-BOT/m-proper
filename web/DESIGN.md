@@ -168,7 +168,7 @@ The shadcn HSL layer underneath the ui/* primitives is re-pointed at this same p
 
 **The Stamp Rule.** Stamp red is a state mark only: destructive confirms and validation failures, always uppercase mono, always bordered or grounded — never a tint, tint never a decoration. If the red doesn't say "act on me" or "this was rejected," it doesn't appear.
 
-**The Owned Browser Chrome Rule.** Selection prints as print green at 22% over paper with ink text; carets and native checkbox/radio accents are print green; links carry ink text over a 1px print underline at 3px offset, turning print green on hover; scrollbars are thin ink (34% alpha) on a transparent track with a paper-framed thumb. The world does not stop at the components.
+**The Owned Browser Chrome Rule.** Selection prints as print green at 22% over paper with ink text; carets and native checkbox/radio accents are print green; links carry ink text over a 1px print underline at 3px offset, turning print green on hover; scrollbars are thin ink (34% alpha) on a transparent track with a paper-framed thumb. The pointer is part of the chrome: every enabled control the app renders — native buttons, elements with `role="button"` or `role="option"`, checkbox and radio inputs, and the labels that activate them — shows the pointer, declared once in the base style layer rather than per component. Disabled controls and non-interactive content keep the reading cursor; a text-field label is not a click target. Hover feedback is gated to hover-capable pointers (`@media (hover: hover)`), so a coarse-pointer tap does not latch a colour; Tailwind's `hover:` utilities already carry that gate, and the sheet's own styles match it. The world does not stop at the components.
 
 ## Material
 
