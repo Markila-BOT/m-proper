@@ -170,6 +170,7 @@ module.exports = {
   formDateValue,
   openCalendarTrigger,
   openCalendar,
+  firstDay,
   expectCalendarClosed,
   focusedDay,
   waitForFocusedDay,
