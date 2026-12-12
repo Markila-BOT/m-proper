@@ -17,6 +17,6 @@
 
 ## 4. Completion
 
-- [ ] 4.1 Run the full acceptance suite (the existing 44 plus the new scenarios): every scenario passes, zero pending or undefined steps, and no pointer appears on non-interactive content
+- [x] 4.1 Run the full acceptance suite (the existing 44 plus the new scenarios): every scenario passes, zero pending or undefined steps, and no pointer appears on non-interactive content
 - [x] 4.2 Run `pnpm --filter web build`, `npx tsc --noEmit`, `npx eslint src`, `npx prettier --check src`; re-run the picker, form, and dialog scenarios for regressions
 - [x] 4.3 Record the pointer clause and the hover-gating note in `web/DESIGN.md`'s Owned Browser Chrome Rule; run `openspec validate pointer-affordances` and resolve errors (the fenced-gherkin warnings are the validator's known style notices)
