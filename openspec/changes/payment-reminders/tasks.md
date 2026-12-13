@@ -17,7 +17,7 @@
 - [x] 3.2 Implement reminder create/list/get with the generation rule (anchor, frequency steps, clamp, end date, ten-year horizon) and the owner predicate, taking the owner from the verified identity and rejecting a property or label the caller does not own — green
 - [x] 3.3 Implement reminder edit with future-unpaid regeneration that preserves paid/skipped and past unpaid — green
 - [x] 3.4 Implement reminder delete with its occurrences in one transaction — green
-- [ ] 3.5 Verify the reminder and generation scenarios pass; commit
+- [x] 3.5 Verify the reminder and generation scenarios pass; commit
 
 ## 4. Occurrence lifecycle (red → green)
 
@@ -32,14 +32,14 @@
 
 ## 6. Settings surface (red → green)
 
-- [ ] 6.1 Write the Settings scenario steps (a label created on Settings is offered by the reminder form, delete-in-use refused with the holder named, unreachable state) — red
+- [x] 6.1 Write the Settings scenario steps (a label created on Settings is offered by the reminder form, delete-in-use refused with the holder named, unreachable state) — red
 - [x] 6.2 Implement `/settings` with the label manager (list, create, rename, map, delete) in the glass/paper world — green
 - [x] 6.3 Add the header gear linking to `/settings` with its accessible name — green
 - [x] 6.4 Verify the Settings scenarios pass; commit
 
 ## 7. Reminders surface (red → green)
 
-- [ ] 7.1 Write the Reminders scenario steps (the tab and route, mark-paid linked expense, overdue reading, missing-ledger reading, last-payment seed, delete warning) — red
+- [x] 7.1 Write the Reminders scenario steps (the tab and route, mark-paid linked expense, overdue reading, missing-ledger reading, last-payment seed, delete warning) — red
 - [x] 7.2 Implement `/reminders` with the reminder list and the create/edit form, including the label picklist and the last-payment seed — green
 - [x] 7.3 Implement the occurrence history (expected/paid, statuses, overdue, missing-link reading) and the reminder delete confirmation — green
 - [x] 7.4 Implement the mark-paid dialog and the handshake (API confirm, ledger entry created through the API, link PATCH, named partial-failure states with retry) — green
