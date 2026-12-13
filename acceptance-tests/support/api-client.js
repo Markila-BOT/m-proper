@@ -159,6 +159,83 @@ function deleteTransactionById(id, options = {}) {
   return apiFetch(`/api/transactions/${encodeURIComponent(id)}`, { ...options, method: 'DELETE' });
 }
 
+// --- payment reminders (the payment-reminders capability) ---
+//
+// Labels, reminders, and occurrences are owner-scoped exactly like the
+// properties and ledger routes: the caller's identity is the cookie session,
+// so these take the same subject options. A label's category and an
+// occurrence's ledger link are cross-store names/ids, never foreign keys.
+
+function getPaymentLabelsList(options = {}) {
+  return apiFetch('/api/payment-labels', options);
+}
+
+function postPaymentLabel(payload, options = {}) {
+  return apiFetch('/api/payment-labels', { ...options, method: 'POST', body: payload });
+}
+
+function patchPaymentLabel(id, payload, options = {}) {
+  return apiFetch(`/api/payment-labels/${encodeURIComponent(id)}`, {
+    ...options,
+    method: 'PATCH',
+    body: payload,
+  });
+}
+
+function deletePaymentLabelById(id, options = {}) {
+  return apiFetch(`/api/payment-labels/${encodeURIComponent(id)}`, {
+    ...options,
+    method: 'DELETE',
+  });
+}
+
+// The reminder reads accept an optional fixed local date, so a scenario can
+// pin generation (and therefore an open-ended horizon) instead of sliding with
+// the server's own day. The query parameter is appended only when supplied;
+// every other option passes through untouched.
+function withToday(path, options = {}) {
+  if (!options.today) return path;
+  return `${path}?today=${encodeURIComponent(options.today)}`;
+}
+
+function getPaymentRemindersList(options = {}) {
+  return apiFetch(withToday('/api/payment-reminders', options), options);
+}
+
+function getPaymentReminderById(id, options = {}) {
+  return apiFetch(
+    withToday(`/api/payment-reminders/${encodeURIComponent(id)}`, options),
+    options
+  );
+}
+
+function postPaymentReminder(payload, options = {}) {
+  return apiFetch('/api/payment-reminders', { ...options, method: 'POST', body: payload });
+}
+
+function patchPaymentReminder(id, payload, options = {}) {
+  return apiFetch(`/api/payment-reminders/${encodeURIComponent(id)}`, {
+    ...options,
+    method: 'PATCH',
+    body: payload,
+  });
+}
+
+function deletePaymentReminderById(id, options = {}) {
+  return apiFetch(`/api/payment-reminders/${encodeURIComponent(id)}`, {
+    ...options,
+    method: 'DELETE',
+  });
+}
+
+function patchPaymentOccurrence(id, payload, options = {}) {
+  return apiFetch(`/api/payment-occurrences/${encodeURIComponent(id)}`, {
+    ...options,
+    method: 'PATCH',
+    body: payload,
+  });
+}
+
 // Closes every context this module opened. The After hook closes a scenario's
 // forged jars; AfterAll closes whatever remains (the cached identity jars).
 async function closeAllContexts() {
@@ -186,6 +263,16 @@ module.exports = {
   getTransactionsList,
   postTransaction,
   deleteTransactionById,
+  getPaymentLabelsList,
+  postPaymentLabel,
+  patchPaymentLabel,
+  deletePaymentLabelById,
+  getPaymentRemindersList,
+  getPaymentReminderById,
+  postPaymentReminder,
+  patchPaymentReminder,
+  deletePaymentReminderById,
+  patchPaymentOccurrence,
   closeAllContexts,
   openContextCount,
 };

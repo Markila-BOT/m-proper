@@ -4,6 +4,9 @@ import type { TestContext } from 'node:test'
 
 import {
   isAlreadyGone,
+  paymentLabelsApi,
+  paymentOccurrencesApi,
+  paymentRemindersApi,
   propertiesApi,
   queryKeys,
   transactionsApi,
@@ -321,4 +324,143 @@ test('does not treat an error without a status as already gone', () => {
 // invalidate the same key so every mounted ledger refetches.
 test('keys the ledger list under the transactions list keys', () => {
   assert.deepEqual(queryKeys.transactions.lists(), ['transactions', 'list'])
+})
+
+// The reminders client shares the same envelope, the same origin, and the same
+// method-per-route shape. Labels, reminders, and occurrences each have their own
+// query key root so invalidation stays narrow.
+
+const label = {
+  id: 'label-one',
+  name: 'Realty Tax',
+  category: 'Property Taxes',
+  usageCount: 2,
+  createdAt: '2026-11-26T00:00:00.000Z',
+  updatedAt: '2026-11-26T00:00:00.000Z',
+} as const
+
+const reminder = {
+  id: 'reminder-one',
+  propertyId: 'property-one',
+  propertyName: 'One',
+  labelId: 'label-one',
+  labelName: 'Realty Tax',
+  frequency: 'quarterly',
+  startDate: '2026-02-15',
+  endDate: null,
+  dueDay: 15,
+  defaultAmount: 4500,
+  notes: null,
+  nextDueDate: '2026-02-15',
+  horizonEnd: '2036-12-13',
+  createdAt: '2026-11-26T00:00:00.000Z',
+  updatedAt: '2026-11-26T00:00:00.000Z',
+} as const
+
+test('requests the labels list on the same-origin collection route', async (t) => {
+  const calls = stubFetch(t, () => success([label]))
+
+  const labels = await paymentLabelsApi.getAll()
+
+  assert.equal(calls[0]?.url, '/api/payment-labels')
+  assert.equal(calls[0]?.init?.credentials, 'same-origin')
+  assert.deepEqual(labels, [label])
+})
+
+test('creates a label with its body as JSON', async (t) => {
+  const calls = stubFetch(t, () => success(label, 201))
+  const input = { name: 'Realty Tax', category: 'Property Taxes' }
+
+  await paymentLabelsApi.create(input)
+
+  assert.equal(calls[0]?.url, '/api/payment-labels')
+  assert.equal(calls[0]?.init?.method, 'POST')
+  assert.deepEqual(JSON.parse(String(calls[0]?.init?.body)), input)
+})
+
+test('updates a label through the same-origin item route', async (t) => {
+  const calls = stubFetch(t, () => success(label))
+
+  await paymentLabelsApi.update('label-one', { name: 'Realty Tax 2027' })
+
+  assert.equal(calls[0]?.url, '/api/payment-labels/label-one')
+  assert.equal(calls[0]?.init?.method, 'PATCH')
+})
+
+test('rejects a label create that fails with the envelope 409', async (t) => {
+  stubFetch(t, () =>
+    json(
+      { message: 'Payment label label-one is still used', success: false },
+      409,
+    ),
+  )
+
+  await assert.rejects(paymentLabelsApi.remove('label-one'), {
+    message: 'Payment label label-one is still used',
+  })
+})
+
+test('reads one reminder with its occurrences', async (t) => {
+  const calls = stubFetch(t, () => success({ ...reminder, occurrences: [] }))
+
+  const detail = await paymentRemindersApi.getById('reminder-one')
+
+  assert.equal(calls[0]?.url, '/api/payment-reminders/reminder-one')
+  assert.deepEqual(detail.occurrences, [])
+})
+
+test('creates a reminder through the same-origin collection route', async (t) => {
+  const calls = stubFetch(t, () => success(reminder, 201))
+
+  await paymentRemindersApi.create({
+    propertyId: 'property-one',
+    labelId: 'label-one',
+    frequency: 'quarterly',
+    startDate: '2026-02-15',
+    dueDay: 15,
+    defaultAmount: 4500,
+  })
+
+  assert.equal(calls[0]?.url, '/api/payment-reminders')
+  assert.equal(calls[0]?.init?.method, 'POST')
+})
+
+test('patches an occurrence through its item route', async (t) => {
+  const calls = stubFetch(t, () =>
+    success({
+      id: 'occurrence-one',
+      reminderId: 'reminder-one',
+      dueDate: '2026-02-15',
+      expectedAmount: 4500,
+      status: 'paid',
+      paidDate: '2026-02-16',
+      paidAmount: 4500,
+      linkedTransactionId: null,
+      createdAt: '2026-11-26T00:00:00.000Z',
+      updatedAt: '2026-11-26T00:00:00.000Z',
+    }),
+  )
+
+  await paymentOccurrencesApi.update('occurrence-one', { status: 'paid' })
+
+  assert.equal(calls[0]?.url, '/api/payment-occurrences/occurrence-one')
+  assert.equal(calls[0]?.init?.method, 'PATCH')
+})
+
+test('keys the reminders under their own roots', () => {
+  assert.deepEqual(queryKeys.paymentLabels.lists(), ['payment-labels', 'list'])
+  assert.deepEqual(queryKeys.paymentReminders.lists(), [
+    'payment-reminders',
+    'list',
+  ])
+  assert.deepEqual(queryKeys.paymentReminders.detail('reminder-one'), [
+    'payment-reminders',
+    'detail',
+    'reminder-one',
+  ])
+  assert.deepEqual(queryKeys.paymentOccurrences.list('reminder-one'), [
+    'payment-occurrences',
+    'list',
+    { reminderId: 'reminder-one' },
+  ])
 })

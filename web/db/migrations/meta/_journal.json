@@ -15,6 +15,13 @@
       "when": 1795747579871,
       "tag": "0001_watery_silhouette",
       "breakpoints": true
+    },
+    {
+      "idx": 2,
+      "version": "7",
+      "when": 1797132120694,
+      "tag": "0002_payment_reminders",
+      "breakpoints": true
     }
   ]
 }

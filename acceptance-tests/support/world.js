@@ -11,6 +11,7 @@ const api = require('./api-client');
 const authState = require('./auth-state');
 const identities = require('./identities');
 const { removeScenarioDisposableUsers } = require('./cleanup');
+const { REMINDER_TODAY } = require('./payment-fixtures');
 const { state, nextProbeName } = require('./harness');
 
 class AcceptanceWorld extends World {
@@ -24,6 +25,10 @@ class AcceptanceWorld extends World {
     this.createdTransactions = []; // ledger rows created as a named owner: { id, subject }
     this.transactionSubjects = []; // owners whose ledger this scenario touched: { key, subject }
     this.probeTransactionDescriptions = []; // descriptions the scenario sent, valid or not
+    this.createdPaymentLabels = []; // payment labels to delete in After: { id, subject }
+    this.createdPaymentReminders = []; // payment reminders to delete in After: { id, subject }
+    this.createdPaymentLabelIds = []; // primary owner's labels: [id]
+    this.createdPaymentReminderIds = []; // primary owner's reminders: [id]
     this.probeNames = []; // probe names this scenario used
     this.subjectPropertyId = null; // the property the scenario's steps focus on
     this.disposableIdentities = []; // Auth users created for this scenario
@@ -159,6 +164,165 @@ class AcceptanceWorld extends World {
       this.createdTransactions.push({ id, subject });
     } else {
       this.createdTransactionIds.push(id);
+    }
+  }
+
+  // ---- payment labels, reminders, and occurrences (the payment-reminders capability) ----
+
+  // The calls the scenario names, in the same record-the-subject shape as the
+  // properties and ledger ones. `subject` is `{ identity }`, `{ storageState }`,
+  // or `{ session: false }`; the owner always comes from the session.
+  async getPaymentLabelsList(subject = {}) {
+    const response = await api.getPaymentLabelsList(subject);
+    this.responses.push(response);
+    return response;
+  }
+
+  async postPaymentLabel(payload, subject = {}) {
+    const response = await api.postPaymentLabel(payload, subject);
+    this.responses.push(response);
+    this.rememberCreatedPaymentLabel(response, subject);
+    return response;
+  }
+
+  async patchPaymentLabel(id, payload, subject = {}) {
+    const response = await api.patchPaymentLabel(id, payload, subject);
+    this.responses.push(response);
+    return response;
+  }
+
+  async deletePaymentLabelById(id, subject = {}) {
+    const response = await api.deletePaymentLabelById(id, subject);
+    this.responses.push(response);
+    return response;
+  }
+
+  async getPaymentRemindersList(subject = {}) {
+    const response = await api.getPaymentRemindersList(subject);
+    this.responses.push(response);
+    return response;
+  }
+
+  async getPaymentReminderById(id, subject = {}, options = {}) {
+    const response = await api.getPaymentReminderById(id, { ...subject, ...options });
+    this.responses.push(response);
+    return response;
+  }
+
+  async postPaymentReminder(payload, subject = {}) {
+    const response = await api.postPaymentReminder(payload, subject);
+    this.responses.push(response);
+    this.rememberCreatedPaymentReminder(response, subject);
+    return response;
+  }
+
+  async patchPaymentReminder(id, payload, subject = {}) {
+    const response = await api.patchPaymentReminder(id, payload, subject);
+    this.responses.push(response);
+    return response;
+  }
+
+  async deletePaymentReminderById(id, subject = {}) {
+    const response = await api.deletePaymentReminderById(id, subject);
+    this.responses.push(response);
+    return response;
+  }
+
+  async patchPaymentOccurrence(id, payload, subject = {}) {
+    const response = await api.patchPaymentOccurrence(id, payload, subject);
+    this.responses.push(response);
+    return response;
+  }
+
+  // A run-stamped label name, so the teardown sweep can recognize a label this
+  // suite created even when its create response never arrived. Scenarios that
+  // name a label in their Gherkin ("Realty Tax") pass that name instead.
+  paymentLabelPayload(overrides = {}) {
+    return {
+      name: `${nextProbeName()} label`,
+      category: 'Property Taxes',
+      ...overrides,
+    };
+  }
+
+  // Arrangement: create a label without recording it as a subject request.
+  async postProbePaymentLabel(overrides = {}, subject = undefined) {
+    const payload = this.paymentLabelPayload(overrides);
+    const response = await api.postPaymentLabel(payload, subject || undefined);
+    this.rememberCreatedPaymentLabel(response, subject);
+    return response;
+  }
+
+  // Arrangement teardown (not recorded): a stranded label or reminder from an
+  // earlier run must go before this run's arrangement can create its own.
+  async deleteProbePaymentLabel(id, subject = undefined) {
+    return api.deletePaymentLabelById(id, subject || undefined);
+  }
+
+  async deleteProbePaymentReminder(id, subject = undefined) {
+    return api.deletePaymentReminderById(id, subject || undefined);
+  }
+
+  // A reminder's recurrence with a fixed local `today`, so an open-ended
+  // horizon is the same on every run. The reader repeats this same day.
+  paymentReminderPayload(overrides = {}) {
+    return {
+      frequency: 'monthly',
+      startDate: '2026-01-15',
+      dueDay: 15,
+      defaultAmount: 4500,
+      today: REMINDER_TODAY,
+      ...overrides,
+    };
+  }
+
+  // Arrangement: create a reminder without recording it as a subject request.
+  // The property and label must already be owned by `subject`'s landlord.
+  async postProbePaymentReminder(overrides = {}, subject = undefined) {
+    const payload = this.paymentReminderPayload(overrides);
+    const response = await api.postPaymentReminder(payload, subject || undefined);
+    this.rememberCreatedPaymentReminder(response, subject);
+    return response;
+  }
+
+  // Internal verification reads (not recorded). `subject` defaults to the
+  // primary owner, so cross-owner assertions pass the other owner's jar.
+  async fetchPaymentLabelsListQuiet(subject = {}) {
+    return api.getPaymentLabelsList(subject);
+  }
+
+  async fetchPaymentRemindersListQuiet(subject = {}) {
+    return api.getPaymentRemindersList(subject);
+  }
+
+  async fetchPaymentReminderQuiet(id, subject = {}, options = {}) {
+    return api.getPaymentReminderById(id, { ...subject, ...options });
+  }
+
+  // A 200 is the idempotent replay of a row this owner already holds; both
+  // statuses name a row the scenario created and the After hook must remove.
+  rememberCreatedPaymentLabel(response, subject) {
+    this.rememberPaymentRow(response, subject, this.createdPaymentLabels, this.createdPaymentLabelIds);
+  }
+
+  rememberCreatedPaymentReminder(response, subject) {
+    this.rememberPaymentRow(
+      response,
+      subject,
+      this.createdPaymentReminders,
+      this.createdPaymentReminderIds
+    );
+  }
+
+  rememberPaymentRow(response, subject, ownedList, primaryList) {
+    if (!response || !response.body || !response.body.data) return;
+    if (response.status !== 201 && response.status !== 200) return;
+    const id = response.body.data.id;
+    if (!id) return;
+    if (subject && (subject.identity || subject.storageState)) {
+      if (!ownedList.some((entry) => entry.id === id)) ownedList.push({ id, subject });
+    } else if (!primaryList.includes(id)) {
+      primaryList.push(id);
     }
   }
 

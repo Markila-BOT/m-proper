@@ -21,6 +21,8 @@ import {
   primaryKey,
   text,
   timestamp,
+  unique,
+  uniqueIndex,
   uuid,
 } from 'drizzle-orm/pg-core'
 
@@ -77,6 +79,10 @@ export const properties = pgTable(
       table.createdAt.desc().nullsFirst(),
     ),
     index('properties_owner_id_idx').on(table.ownerId),
+    // The target of the payment reminder's composite same-owner reference. It
+    // is redundant beside the primary key, and it is what lets the reminder's
+    // `(property_id, owner_id)` foreign key name only the owner's property.
+    unique('properties_id_owner_id_key').on(table.id, table.ownerId),
   ],
 )
 
@@ -141,5 +147,182 @@ export const transactions = pgTable(
     check('transactions_amount_check', sql`${table.amount} > 0`),
     index('transactions_owner_id_date_idx').on(table.ownerId, table.date),
     index('transactions_property_id_idx').on(table.propertyId),
+  ],
+)
+
+/**
+ * The payment label picklist. A name is unique per owner on `lower(name)`, so
+ * two landlords may each hold "Realty Tax" while one may not hold it twice. The
+ * optional category is a stored name, not a foreign key: the category list is a
+ * web constant and the server never reads the ledger.
+ *
+ * RLS, the policies, and the grant revokes are hand-authored in the migration;
+ * drizzle-kit cannot model them (ADR-0011).
+ */
+export const paymentLabels = pgTable(
+  'payment_labels',
+  {
+    id: uuid('id')
+      .primaryKey()
+      .default(sql`gen_random_uuid()`),
+    ownerId: uuid('owner_id').notNull(),
+    name: text('name').notNull(),
+    category: text('category'),
+    createdAt: timestamp('created_at', { withTimezone: true })
+      .notNull()
+      .defaultNow(),
+    updatedAt: timestamp('updated_at', { withTimezone: true })
+      .notNull()
+      .defaultNow(),
+  },
+  (table) => [
+    unique('payment_labels_owner_id_id_key').on(table.ownerId, table.id),
+    foreignKey({
+      name: 'payment_labels_owner_id_fkey',
+      columns: [table.ownerId],
+      foreignColumns: [authUsers.id],
+    }).onDelete('cascade'),
+    uniqueIndex('payment_labels_owner_name_key').on(
+      table.ownerId,
+      sql`lower(${table.name})`,
+    ),
+    index('payment_labels_owner_id_idx').on(table.ownerId),
+  ],
+)
+
+/**
+ * A payment reminder: one property, one label, a recurrence, and a default
+ * expected amount. The composite same-owner foreign keys are the point — a
+ * reminder can only name a property and a label the same landlord owns, so an
+ * unowned or cross-owner row fails at the database. A deleted property takes
+ * its reminders (and their occurrences) with it; a referenced label refuses
+ * deletion.
+ */
+export const paymentReminders = pgTable(
+  'payment_reminders',
+  {
+    id: uuid('id')
+      .primaryKey()
+      .default(sql`gen_random_uuid()`),
+    ownerId: uuid('owner_id').notNull(),
+    propertyId: uuid('property_id').notNull(),
+    labelId: uuid('label_id').notNull(),
+    frequency: text('frequency').notNull(),
+    startDate: date('start_date').notNull(),
+    endDate: date('end_date'),
+    dueDay: integer('due_day').notNull(),
+    defaultAmount: numeric('default_amount', {
+      precision: 12,
+      scale: 2,
+    }).notNull(),
+    notes: text('notes'),
+    createdAt: timestamp('created_at', { withTimezone: true })
+      .notNull()
+      .defaultNow(),
+    updatedAt: timestamp('updated_at', { withTimezone: true })
+      .notNull()
+      .defaultNow(),
+  },
+  (table) => [
+    unique('payment_reminders_owner_id_id_key').on(table.ownerId, table.id),
+    check(
+      'payment_reminders_frequency_check',
+      sql`${table.frequency} in ('monthly', 'quarterly', 'annual', 'one_off')`,
+    ),
+    check(
+      'payment_reminders_end_date_check',
+      sql`${table.endDate} is null or ${table.endDate} >= ${table.startDate}`,
+    ),
+    check(
+      'payment_reminders_due_day_check',
+      sql`${table.dueDay} between 1 and 31`,
+    ),
+    check(
+      'payment_reminders_default_amount_check',
+      sql`${table.defaultAmount} >= 0`,
+    ),
+    foreignKey({
+      name: 'payment_reminders_owner_id_fkey',
+      columns: [table.ownerId],
+      foreignColumns: [authUsers.id],
+    }).onDelete('cascade'),
+    foreignKey({
+      name: 'payment_reminders_property_id_owner_id_fkey',
+      columns: [table.propertyId, table.ownerId],
+      foreignColumns: [properties.id, properties.ownerId],
+    }).onDelete('cascade'),
+    foreignKey({
+      name: 'payment_reminders_label_id_owner_id_fkey',
+      columns: [table.labelId, table.ownerId],
+      foreignColumns: [paymentLabels.id, paymentLabels.ownerId],
+    }).onDelete('restrict'),
+    index('payment_reminders_owner_id_idx').on(table.ownerId),
+    index('payment_reminders_property_id_idx').on(table.propertyId),
+  ],
+)
+
+/**
+ * A materialized occurrence: one per `(reminder_id, due_date)`, carrying its own
+ * expected amount so a later period may cost more than an earlier one, and the
+ * pending/paid/skipped state. The ledger link is an id, not a foreign key: the
+ * ledger is not in Postgres.
+ */
+export const paymentOccurrences = pgTable(
+  'payment_occurrences',
+  {
+    id: uuid('id')
+      .primaryKey()
+      .default(sql`gen_random_uuid()`),
+    ownerId: uuid('owner_id').notNull(),
+    reminderId: uuid('reminder_id').notNull(),
+    dueDate: date('due_date').notNull(),
+    expectedAmount: numeric('expected_amount', {
+      precision: 12,
+      scale: 2,
+    }).notNull(),
+    status: text('status').notNull(),
+    paidDate: date('paid_date'),
+    paidAmount: numeric('paid_amount', { precision: 12, scale: 2 }),
+    linkedTransactionId: text('linked_transaction_id'),
+    createdAt: timestamp('created_at', { withTimezone: true })
+      .notNull()
+      .defaultNow(),
+    updatedAt: timestamp('updated_at', { withTimezone: true })
+      .notNull()
+      .defaultNow(),
+  },
+  (table) => [
+    unique('payment_occurrences_owner_id_id_key').on(table.ownerId, table.id),
+    unique('payment_occurrences_reminder_id_due_date_key').on(
+      table.reminderId,
+      table.dueDate,
+    ),
+    check(
+      'payment_occurrences_status_check',
+      sql`${table.status} in ('pending', 'paid', 'skipped')`,
+    ),
+    check(
+      'payment_occurrences_expected_amount_check',
+      sql`${table.expectedAmount} >= 0`,
+    ),
+    check(
+      'payment_occurrences_paid_amount_check',
+      sql`${table.paidAmount} is null or ${table.paidAmount} >= 0`,
+    ),
+    foreignKey({
+      name: 'payment_occurrences_owner_id_fkey',
+      columns: [table.ownerId],
+      foreignColumns: [authUsers.id],
+    }).onDelete('cascade'),
+    foreignKey({
+      name: 'payment_occurrences_reminder_id_owner_id_fkey',
+      columns: [table.reminderId, table.ownerId],
+      foreignColumns: [paymentReminders.id, paymentReminders.ownerId],
+    }).onDelete('cascade'),
+    index('payment_occurrences_owner_id_idx').on(table.ownerId),
+    index('payment_occurrences_reminder_due_date_idx').on(
+      table.reminderId,
+      table.dueDate,
+    ),
   ],
 )

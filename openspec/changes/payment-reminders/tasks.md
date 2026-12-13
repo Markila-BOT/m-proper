@@ -1,22 +1,22 @@
 ## 1. Reminders schema and API foundations (code zone)
 
-- [ ] 1.1 Write the migration for `payment_labels`, `payment_reminders`, and `payment_occurrences` with a required `owner_id` on each (references `auth.users`, cascade), composite same-owner foreign keys (property cascade, label restrict, reminder cascade), the checks, unique `(reminder_id, due_date)`, unique `(owner_id, id)` on each table plus `properties (id, owner_id)`, owner-scoped RLS policies with no `anon`/`authenticated` grant, and the owner indexes; journal it and run it with `pnpm --filter web db:migrate` over `DIRECT_DATABASE_URL`
-- [ ] 1.2 Drizzle models and TypeScript validation for labels, reminders, and occurrences (camelCase, enums, due day 1–31, end date after start, non-negative amounts) with unit tests
-- [ ] 1.3 Add the client methods and the domain types; there is no OpenAPI document to export
+- [x] 1.1 Write the migration for `payment_labels`, `payment_reminders`, and `payment_occurrences` with a required `owner_id` on each (references `auth.users`, cascade), composite same-owner foreign keys (property cascade, label restrict, reminder cascade), the checks, unique `(reminder_id, due_date)`, unique `(owner_id, id)` on each table plus `properties (id, owner_id)`, owner-scoped RLS policies with no `anon`/`authenticated` grant, and the owner indexes; journal it and run it with `pnpm --filter web db:migrate` over `DIRECT_DATABASE_URL`
+- [x] 1.2 Drizzle models and TypeScript validation for labels, reminders, and occurrences (camelCase, enums, due day 1–31, end date after start, non-negative amounts) with unit tests
+- [x] 1.3 Add the client methods and the domain types; there is no OpenAPI document to export
 
 ## 2. Labels (red → green)
 
-- [ ] 2.1 Add the acceptance suite's reminders API helpers and probe cleanup (delete reminders before labels; labels are per-owner, so probes stay inside the suite's own account) — no scenarios yet
-- [ ] 2.2 Write the label scenario steps (create and list, delete-in-use refused with the holder named, delete unused) — red
-- [ ] 2.3 Implement the label routes with the 409 guard and the owner predicate (list filters by the verified identity; create writes it; a foreign or unknown id is 404) — green
-- [ ] 2.4 Verify the label scenarios pass; commit
+- [x] 2.1 Add the acceptance suite's reminders API helpers and probe cleanup (delete reminders before labels; labels are per-owner, so probes stay inside the suite's own account) — no scenarios yet
+- [x] 2.2 Write the label scenario steps (create and list, delete-in-use refused with the holder named, delete unused) — red
+- [x] 2.3 Implement the label routes with the 409 guard and the owner predicate (list filters by the verified identity; create writes it; a foreign or unknown id is 404) — green
+- [x] 2.4 Verify the label scenarios pass; commit
 
 ## 3. Reminders and generation (red → green)
 
-- [ ] 3.1 Write the reminder and generation scenario steps (quarterly create, invalid due day, month-end clamp, quarterly dates, annual month, one-off, horizon end) — red
-- [ ] 3.2 Implement reminder create/list/get with the generation rule (anchor, frequency steps, clamp, end date, ten-year horizon) and the owner predicate, taking the owner from the verified identity and rejecting a property or label the caller does not own — green
-- [ ] 3.3 Implement reminder edit with future-unpaid regeneration that preserves paid/skipped and past unpaid — green
-- [ ] 3.4 Implement reminder delete with its occurrences in one transaction — green
+- [x] 3.1 Write the reminder and generation scenario steps (quarterly create, invalid due day, month-end clamp, quarterly dates, annual month, one-off, horizon end) — red
+- [x] 3.2 Implement reminder create/list/get with the generation rule (anchor, frequency steps, clamp, end date, ten-year horizon) and the owner predicate, taking the owner from the verified identity and rejecting a property or label the caller does not own — green
+- [x] 3.3 Implement reminder edit with future-unpaid regeneration that preserves paid/skipped and past unpaid — green
+- [x] 3.4 Implement reminder delete with its occurrences in one transaction — green
 - [ ] 3.5 Verify the reminder and generation scenarios pass; commit
 
 ## 4. Occurrence lifecycle (red → green)

@@ -1,14 +1,24 @@
 // web/src/lib/api-client.ts
 // Hand-maintained client for the routes the app serves on its own origin
-// (`/api/properties`, `/api/transactions` and their `/:id` items). There is no
-// generated contract and no API host: the domain types here and the route
-// handlers share `#/lib/domain`, so a shape drift fails the type check.
+// (`/api/properties`, `/api/transactions`, `/api/payment-labels`,
+// `/api/payment-reminders`, `/api/payment-occurrences` and their `/:id` items).
+// There is no generated contract and no API host: the domain types here and the
+// route handlers share `#/lib/domain`, so a shape drift fails the type check.
 
 import type {
+  CreatePaymentLabelRequest,
+  CreatePaymentReminderRequest,
   CreatePropertyRequest,
   CreateTransactionRequest,
+  PaymentLabel,
+  PaymentOccurrence,
+  PaymentReminder,
+  PaymentReminderDetail,
   Property,
   Transaction,
+  UpdatePaymentLabelRequest,
+  UpdatePaymentOccurrenceRequest,
+  UpdatePaymentReminderRequest,
 } from '#/lib/domain'
 
 export type ApiEnvelope<T = unknown> = {
@@ -141,6 +151,130 @@ export const transactionsApi = {
   },
 }
 
+/**
+ * Appends the browser's local calendar date to a reminder read. The API bounds
+ * an open-ended generation horizon by it; without one it uses its own day.
+ */
+function withToday(path: string, today?: string): string {
+  return today === undefined || today === ''
+    ? path
+    : `${path}?today=${encodeURIComponent(today)}`
+}
+
+/**
+ * A JSON write that must return its row. The envelope and the error status are
+ * read the same way as every other call; a success without data is a broken
+ * server, not an empty record.
+ */
+async function sendJson<T>(
+  path: string,
+  method: 'POST' | 'PATCH',
+  body: unknown,
+): Promise<T> {
+  const response = await apiFetch(path, {
+    method,
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(body),
+  })
+  const result = await parseEnvelope<T>(response)
+  if (!result.success) {
+    throw new ApiError(result.message, response.status)
+  }
+  if (!result.data) {
+    throw new Error('No data returned from server')
+  }
+  return result.data
+}
+
+export const paymentLabelsApi = {
+  async getAll(): Promise<PaymentLabel[]> {
+    const response = await apiFetch('/api/payment-labels')
+    const result = await parseEnvelope<PaymentLabel[]>(response)
+    if (!result.success) {
+      throw new ApiError(result.message, response.status)
+    }
+    return result.data ?? []
+  },
+
+  create(label: CreatePaymentLabelRequest): Promise<PaymentLabel> {
+    return sendJson('/api/payment-labels', 'POST', label)
+  },
+
+  update(
+    id: string,
+    changes: UpdatePaymentLabelRequest,
+  ): Promise<PaymentLabel> {
+    return sendJson(`/api/payment-labels/${id}`, 'PATCH', changes)
+  },
+
+  async remove(id: string): Promise<boolean> {
+    const response = await apiFetch(`/api/payment-labels/${id}`, {
+      method: 'DELETE',
+    })
+    const result = await parseEnvelope(response)
+    if (!result.success) {
+      throw new ApiError(result.message, response.status)
+    }
+    return true
+  },
+}
+
+export const paymentRemindersApi = {
+  async getAll(today?: string): Promise<PaymentReminder[]> {
+    const response = await apiFetch(withToday('/api/payment-reminders', today))
+    const result = await parseEnvelope<PaymentReminder[]>(response)
+    if (!result.success) {
+      throw new ApiError(result.message, response.status)
+    }
+    return result.data ?? []
+  },
+
+  async getById(id: string, today?: string): Promise<PaymentReminderDetail> {
+    const response = await apiFetch(
+      withToday(`/api/payment-reminders/${id}`, today),
+    )
+    const result = await parseEnvelope<PaymentReminderDetail>(response)
+    if (!result.success) {
+      throw new ApiError(result.message, response.status)
+    }
+    if (!result.data) {
+      throw new Error('No data returned from server')
+    }
+    return result.data
+  },
+
+  create(reminder: CreatePaymentReminderRequest): Promise<PaymentReminder> {
+    return sendJson('/api/payment-reminders', 'POST', reminder)
+  },
+
+  update(
+    id: string,
+    changes: UpdatePaymentReminderRequest,
+  ): Promise<PaymentReminder> {
+    return sendJson(`/api/payment-reminders/${id}`, 'PATCH', changes)
+  },
+
+  async remove(id: string): Promise<boolean> {
+    const response = await apiFetch(`/api/payment-reminders/${id}`, {
+      method: 'DELETE',
+    })
+    const result = await parseEnvelope(response)
+    if (!result.success) {
+      throw new ApiError(result.message, response.status)
+    }
+    return true
+  },
+}
+
+export const paymentOccurrencesApi = {
+  update(
+    id: string,
+    changes: UpdatePaymentOccurrenceRequest,
+  ): Promise<PaymentOccurrence> {
+    return sendJson(`/api/payment-occurrences/${id}`, 'PATCH', changes)
+  },
+}
+
 export const queryKeys = {
   properties: {
     all: ['properties'] as const,
@@ -157,5 +291,34 @@ export const queryKeys = {
       [...queryKeys.transactions.lists(), { filters }] as const,
     details: () => [...queryKeys.transactions.all, 'detail'] as const,
     detail: (id: string) => [...queryKeys.transactions.details(), id] as const,
+  },
+  paymentLabels: {
+    all: ['payment-labels'] as const,
+    lists: () => [...queryKeys.paymentLabels.all, 'list'] as const,
+    list: () => [...queryKeys.paymentLabels.lists()] as const,
+    details: () => [...queryKeys.paymentLabels.all, 'detail'] as const,
+    detail: (id: string) => [...queryKeys.paymentLabels.details(), id] as const,
+  },
+  paymentReminders: {
+    all: ['payment-reminders'] as const,
+    lists: () => [...queryKeys.paymentReminders.all, 'list'] as const,
+    list: () => [...queryKeys.paymentReminders.lists()] as const,
+    details: () => [...queryKeys.paymentReminders.all, 'detail'] as const,
+    detail: (id: string) =>
+      [...queryKeys.paymentReminders.details(), id] as const,
+    occurrences: (reminderId: string) =>
+      [
+        ...queryKeys.paymentReminders.detail(reminderId),
+        'occurrences',
+      ] as const,
+  },
+  paymentOccurrences: {
+    all: ['payment-occurrences'] as const,
+    lists: () => [...queryKeys.paymentOccurrences.all, 'list'] as const,
+    list: (reminderId: string) =>
+      [...queryKeys.paymentOccurrences.lists(), { reminderId }] as const,
+    details: () => [...queryKeys.paymentOccurrences.all, 'detail'] as const,
+    detail: (id: string) =>
+      [...queryKeys.paymentOccurrences.details(), id] as const,
   },
 }

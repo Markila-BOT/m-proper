@@ -129,9 +129,183 @@ function assertTransactionRow(row, { label = 'ledger entry' } = {}) {
   return row;
 }
 
+// --- Payment reminders (the payment-reminders capability) ---
+//
+// The read shapes are camelCase and carry no owner: the route takes the owner
+// from the verified session. Dates are local calendar days, amounts are pesos
+// exact to the cent, and the frequency and status are closed enums.
+
+const REMINDER_FREQUENCIES = new Set(['monthly', 'quarterly', 'annual', 'one_off']);
+const OCCURRENCE_STATUSES = new Set(['pending', 'paid', 'skipped']);
+
+const PAYMENT_LABEL_ROW_KEYS = [
+  'id',
+  'name',
+  'category',
+  'usageCount',
+  'createdAt',
+  'updatedAt',
+];
+const PAYMENT_REMINDER_ROW_KEYS = [
+  'id',
+  'propertyId',
+  'propertyName',
+  'labelId',
+  'labelName',
+  'frequency',
+  'startDate',
+  'endDate',
+  'dueDay',
+  'defaultAmount',
+  'notes',
+  'nextDueDate',
+  'horizonEnd',
+  'createdAt',
+  'updatedAt',
+];
+const OCCURRENCE_ROW_KEYS = [
+  'id',
+  'reminderId',
+  'dueDate',
+  'expectedAmount',
+  'status',
+  'paidDate',
+  'paidAmount',
+  'linkedTransactionId',
+  'createdAt',
+  'updatedAt',
+];
+
+function assertNoOwner(row, label) {
+  for (const key of OWNER_KEYS) {
+    assert.ok(!(key in row), `${label} must not expose the owner (found "${key}")`);
+  }
+}
+
+function assertOptionalCalendarDate(value, label) {
+  assert.ok(
+    value === null || isCalendarDate(value),
+    `${label} must be null or a real calendar day as YYYY-MM-DD (got ${JSON.stringify(value)})`
+  );
+}
+
+function assertOptionalAmount(value, label) {
+  if (value === null) return;
+  assertAmountScale(value, label);
+  assert.ok(value >= 0, `${label} must be zero or greater (got ${value})`);
+}
+
+/** A picklist entry: its name, its mapped category name, and its usage count. */
+function assertPaymentLabelRow(row, { label = 'payment label' } = {}) {
+  assert.ok(row, `${label} must be an object, not null`);
+  assert.strictEqual(typeof row, 'object', `${label} must be an object`);
+  for (const key of PAYMENT_LABEL_ROW_KEYS) {
+    assert.ok(key in row, `${label} must carry camelCase field "${key}"`);
+  }
+  assert.strictEqual(typeof row.id, 'string', `${label}.id must be a string (uuid)`);
+  assert.ok(row.id.length > 0, `${label}.id must be non-empty`);
+  assert.strictEqual(typeof row.name, 'string', `${label}.name must be a string`);
+  assert.ok(row.name.trim().length > 0, `${label}.name must be non-empty`);
+  // The category is a cross-store name, not a foreign key: null reads unmapped.
+  assert.ok(
+    row.category === null || typeof row.category === 'string',
+    `${label}.category must be a string or null (got ${JSON.stringify(row.category)})`
+  );
+  assert.ok(
+    typeof row.usageCount === 'number' && Number.isInteger(row.usageCount) && row.usageCount >= 0,
+    `${label}.usageCount must be a non-negative integer (got ${JSON.stringify(row.usageCount)})`
+  );
+  assert.ok(!Number.isNaN(Date.parse(row.createdAt)), `${label}.createdAt must be a timestamp`);
+  assert.ok(!Number.isNaN(Date.parse(row.updatedAt)), `${label}.updatedAt must be a timestamp`);
+  assertNoOwner(row, label);
+  return row;
+}
+
+/** A reminder summary: its names, its recurrence, and the next pending due. */
+function assertPaymentReminderRow(row, { label = 'payment reminder' } = {}) {
+  assert.ok(row, `${label} must be an object, not null`);
+  assert.strictEqual(typeof row, 'object', `${label} must be an object`);
+  for (const key of PAYMENT_REMINDER_ROW_KEYS) {
+    assert.ok(key in row, `${label} must carry camelCase field "${key}"`);
+  }
+  assert.strictEqual(typeof row.id, 'string', `${label}.id must be a string (uuid)`);
+  assert.ok(row.id.length > 0, `${label}.id must be non-empty`);
+  assert.strictEqual(typeof row.propertyId, 'string', `${label}.propertyId must be a string (uuid)`);
+  assert.strictEqual(typeof row.labelId, 'string', `${label}.labelId must be a string (uuid)`);
+  assert.strictEqual(typeof row.propertyName, 'string', `${label}.propertyName must be a string`);
+  assert.strictEqual(typeof row.labelName, 'string', `${label}.labelName must be a string`);
+  assert.ok(
+    REMINDER_FREQUENCIES.has(row.frequency),
+    `${label}.frequency must be one of monthly/quarterly/annual/one_off (got ${JSON.stringify(row.frequency)})`
+  );
+  assert.ok(
+    isCalendarDate(row.startDate),
+    `${label}.startDate must be a real calendar day as YYYY-MM-DD (got ${JSON.stringify(row.startDate)})`
+  );
+  assertOptionalCalendarDate(row.endDate, `${label}.endDate`);
+  if (row.endDate !== null) {
+    assert.ok(row.endDate >= row.startDate, `${label}.endDate must be on or after its start date`);
+  }
+  assert.ok(
+    typeof row.dueDay === 'number' && Number.isInteger(row.dueDay) && row.dueDay >= 1 && row.dueDay <= 31,
+    `${label}.dueDay must be a whole number from 1 to 31 (got ${JSON.stringify(row.dueDay)})`
+  );
+  assertAmountScale(row.defaultAmount, `${label}.defaultAmount`);
+  assert.ok(row.defaultAmount >= 0, `${label}.defaultAmount must be zero or greater`);
+  assert.ok(
+    row.notes === null || typeof row.notes === 'string',
+    `${label}.notes must be a string or null`
+  );
+  assertOptionalCalendarDate(row.nextDueDate, `${label}.nextDueDate`);
+  assert.ok(
+    isCalendarDate(row.horizonEnd),
+    `${label}.horizonEnd must be a real calendar day as YYYY-MM-DD (got ${JSON.stringify(row.horizonEnd)})`
+  );
+  assert.ok(!Number.isNaN(Date.parse(row.createdAt)), `${label}.createdAt must be a timestamp`);
+  assert.ok(!Number.isNaN(Date.parse(row.updatedAt)), `${label}.updatedAt must be a timestamp`);
+  assertNoOwner(row, label);
+  return row;
+}
+
+/** One materialized due date and its own expected/paid amounts. */
+function assertOccurrenceRow(row, { label = 'payment occurrence' } = {}) {
+  assert.ok(row, `${label} must be an object, not null`);
+  assert.strictEqual(typeof row, 'object', `${label} must be an object`);
+  for (const key of OCCURRENCE_ROW_KEYS) {
+    assert.ok(key in row, `${label} must carry camelCase field "${key}"`);
+  }
+  assert.strictEqual(typeof row.id, 'string', `${label}.id must be a string (uuid)`);
+  assert.ok(row.id.length > 0, `${label}.id must be non-empty`);
+  assert.strictEqual(typeof row.reminderId, 'string', `${label}.reminderId must be a string (uuid)`);
+  assert.ok(
+    isCalendarDate(row.dueDate),
+    `${label}.dueDate must be a real calendar day as YYYY-MM-DD (got ${JSON.stringify(row.dueDate)})`
+  );
+  assertAmountScale(row.expectedAmount, `${label}.expectedAmount`);
+  assert.ok(row.expectedAmount >= 0, `${label}.expectedAmount must be zero or greater`);
+  assert.ok(
+    OCCURRENCE_STATUSES.has(row.status),
+    `${label}.status must be one of pending/paid/skipped (got ${JSON.stringify(row.status)})`
+  );
+  assertOptionalCalendarDate(row.paidDate, `${label}.paidDate`);
+  assertOptionalAmount(row.paidAmount, `${label}.paidAmount`);
+  assert.ok(
+    row.linkedTransactionId === null || typeof row.linkedTransactionId === 'string',
+    `${label}.linkedTransactionId must be a string or null`
+  );
+  assert.ok(!Number.isNaN(Date.parse(row.createdAt)), `${label}.createdAt must be a timestamp`);
+  assert.ok(!Number.isNaN(Date.parse(row.updatedAt)), `${label}.updatedAt must be a timestamp`);
+  assertNoOwner(row, label);
+  return row;
+}
+
 module.exports = {
   assertEnvelope,
   assertPropertyRow,
   PROPERTY_TYPES,
   assertTransactionRow,
+  assertPaymentLabelRow,
+  assertPaymentReminderRow,
+  assertOccurrenceRow,
+  isCalendarDate,
 };

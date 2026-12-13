@@ -39,6 +39,7 @@ const {
   prepareScenarioStorageState,
   removeScenarioSmokeRows,
   removeScenarioTransactions,
+  removeScenarioPaymentRecords,
   stopScenarioProbeApps,
   clearScenarioBrowserState,
   removeScenarioDisposableUsers,
@@ -258,6 +259,9 @@ After(async function () {
   // deletes, and removing them explicitly keeps the cleanup a real
   // list-and-delete rather than a side effect of the cascade.
   await removeScenarioTransactions(this);
+  // Payment reminders pin their labels (a label in use refuses deletion), so
+  // these go before the smoke rows whose cascade would take the reminders.
+  await removeScenarioPaymentRecords(this);
   await removeScenarioSmokeRows(this);
   if (storageLeak) throw storageLeak;
 });

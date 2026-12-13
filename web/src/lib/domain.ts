@@ -76,3 +76,122 @@ export type CreateTransactionRequest = {
   type: TransactionType
   amount: number
 }
+
+// Payment reminders (design decision 3). A label's category and an occurrence's
+// ledger id are cross-store references, not foreign keys.
+
+export const REMINDER_FREQUENCY = {
+  MONTHLY: 'monthly',
+  QUARTERLY: 'quarterly',
+  ANNUAL: 'annual',
+  ONE_OFF: 'one_off',
+} as const
+
+export type ReminderFrequency =
+  (typeof REMINDER_FREQUENCY)[keyof typeof REMINDER_FREQUENCY]
+
+export const OCCURRENCE_STATUS = {
+  PENDING: 'pending',
+  PAID: 'paid',
+  SKIPPED: 'skipped',
+} as const
+
+export type OccurrenceStatus =
+  (typeof OCCURRENCE_STATUS)[keyof typeof OCCURRENCE_STATUS]
+
+/** A picklist entry; `category` is the mapped expense-category name, or null. */
+export type PaymentLabel = {
+  id: string
+  name: string
+  category: string | null
+  usageCount: number
+  createdAt: string
+  updatedAt: string
+}
+
+export type CreatePaymentLabelRequest = {
+  name: string
+  category?: string | null
+}
+
+export type UpdatePaymentLabelRequest = {
+  name?: string
+  category?: string | null
+}
+
+/**
+ * The wire reminder: its property and label names, the recurrence, the default
+ * expected amount, the next pending due date, and the horizon generation
+ * currently reaches. `endDate` null means open-ended.
+ */
+export type PaymentReminder = {
+  id: string
+  propertyId: string
+  propertyName: string
+  labelId: string
+  labelName: string
+  frequency: ReminderFrequency
+  startDate: string
+  endDate: string | null
+  dueDay: number
+  defaultAmount: number
+  notes: string | null
+  nextDueDate: string | null
+  horizonEnd: string
+  createdAt: string
+  updatedAt: string
+}
+
+/** A reminder read by id carries its materialized occurrences. */
+export type PaymentReminderDetail = PaymentReminder & {
+  occurrences: PaymentOccurrence[]
+}
+
+export type PaymentOccurrence = {
+  id: string
+  reminderId: string
+  dueDate: string
+  expectedAmount: number
+  status: OccurrenceStatus
+  paidDate: string | null
+  paidAmount: number | null
+  linkedTransactionId: string | null
+  createdAt: string
+  updatedAt: string
+}
+
+/**
+ * The POST body `/api/payment-reminders` accepts. `today` is the browser's
+ * local calendar date, which bounds an open-ended generation horizon; the API
+ * falls back to its own date.
+ */
+export type CreatePaymentReminderRequest = {
+  propertyId: string
+  labelId: string
+  frequency: ReminderFrequency
+  startDate: string
+  endDate?: string | null
+  dueDay: number
+  defaultAmount: number
+  notes?: string | null
+  today?: string
+}
+
+export type UpdatePaymentReminderRequest = {
+  frequency?: ReminderFrequency
+  startDate?: string
+  endDate?: string | null
+  dueDay?: number
+  defaultAmount?: number
+  notes?: string | null
+  today?: string
+}
+
+export type UpdatePaymentOccurrenceRequest = {
+  expectedAmount?: number
+  status?: OccurrenceStatus
+  paidDate?: string | null
+  paidAmount?: number | null
+  linkedTransactionId?: string | null
+  today?: string
+}

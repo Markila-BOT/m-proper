@@ -11,6 +11,7 @@ const { randomUUID } = require('node:crypto');
 const { Given, When, Then } = require('@cucumber/cucumber');
 
 const { assertEnvelope, assertPropertyRow } = require('../support/api-shapes');
+const { assertReminderCreateRefused } = require('../support/payment-fixtures');
 const { state } = require('../support/harness');
 const api = require('../support/api-client');
 const authState = require('../support/auth-state');
@@ -561,6 +562,15 @@ When('the client queries the properties table directly through the Supabase Data
 });
 
 Then('the request is refused', async function () {
+  // Two refusals share this sentence. The direct Data API probe (properties and
+  // the ledger) arranged `directApiResponse`; the reminders scenarios arrange a
+  // create whose refusal is the owner-scoped 404, asserted by the reminders
+  // fixtures.
+  if (!this.directApiResponse) {
+    assertReminderCreateRefused(this);
+    return;
+  }
+
   const response = this.directApiResponse;
   assert.ok(response, 'the Data API request must have been made first');
 

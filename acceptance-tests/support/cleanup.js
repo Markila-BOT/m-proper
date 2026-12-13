@@ -108,6 +108,87 @@ async function removeScenarioTransactions(world) {
   world.transactionSubjects = [];
 }
 
+// Deletes this scenario's payment labels and reminders through the API, as the
+// owner who holds them, so the suite's account is left as found even when an
+// assertion failed mid-scenario. Two passes, both over the API:
+//
+//   1. the rows the scenario recorded — reminders first, then labels, because a
+//      label still referenced by a reminder refuses deletion (409) by design, and
+//      a label the scenario already deleted answers 404 (both are fine);
+//   2. a list-and-delete sweep of every run-stamped probe label and reminder in
+//      the primary owner's account, which also catches a row whose create
+//      response never arrived. Reminders again go first. Labels are per-owner,
+//      so the sweep can never touch another landlord's labels; a label named in
+//      a scenario ("Realty Tax") is removed by pass 1, and a stranded one is
+//      cleared by the next run's arrangement.
+//
+// A cleanup failure must never mask the scenario's own failure: the whole pass
+// reports and swallows, and each delete is best-effort.
+async function removeScenarioPaymentRecords(world) {
+  const attemptedReminders = new Set();
+  const attemptedLabels = new Set();
+
+  const deleteReminder = async (id, subject) => {
+    if (!id) return;
+    const key = `${JSON.stringify(subject || null)}::${id}`;
+    if (attemptedReminders.has(key)) return;
+    attemptedReminders.add(key);
+    await api.deletePaymentReminderById(id, subject || undefined).catch(() => {});
+  };
+
+  const deleteLabel = async (id, subject) => {
+    if (!id) return;
+    const key = `${JSON.stringify(subject || null)}::${id}`;
+    if (attemptedLabels.has(key)) return;
+    attemptedLabels.add(key);
+    await api.deletePaymentLabelById(id, subject || undefined).catch(() => {});
+  };
+
+  try {
+    for (const entry of world.createdPaymentReminders || []) {
+      if (!entry) continue;
+      await deleteReminder(entry.id, entry.subject);
+    }
+    for (const id of world.createdPaymentReminderIds || []) {
+      await deleteReminder(id, undefined);
+    }
+    for (const entry of world.createdPaymentLabels || []) {
+      if (!entry) continue;
+      await deleteLabel(entry.id, entry.subject);
+    }
+    for (const id of world.createdPaymentLabelIds || []) {
+      await deleteLabel(id, undefined);
+    }
+
+    // The sweep: run-stamped probes in the primary owner's account, reminders
+    // before the labels they pin.
+    const reminderList = await api.getPaymentRemindersList().catch(() => null);
+    const reminderRows =
+      reminderList && reminderList.body && Array.isArray(reminderList.body.data)
+        ? reminderList.body.data
+        : [];
+    for (const row of reminderRows) {
+      if (isProbeName(row.propertyName) || isProbeName(row.labelName)) {
+        await deleteReminder(row.id, undefined);
+      }
+    }
+
+    const labelList = await api.getPaymentLabelsList().catch(() => null);
+    const labelRows =
+      labelList && labelList.body && Array.isArray(labelList.body.data) ? labelList.body.data : [];
+    for (const row of labelRows) {
+      if (isProbeName(row.name)) await deleteLabel(row.id, undefined);
+    }
+  } catch (error) {
+    console.error(`[harness] payment-record cleanup failed: ${error && error.message}`);
+  } finally {
+    world.createdPaymentLabels = [];
+    world.createdPaymentReminders = [];
+    world.createdPaymentLabelIds = [];
+    world.createdPaymentReminderIds = [];
+  }
+}
+
 // Stops every second app instance the scenario started, then proves nothing is
 // still listening on its port. The outage and config-refusal probes must not
 // outlive the scenario even when an assertion failed. second-app is required
@@ -215,6 +296,7 @@ module.exports = {
   prepareScenarioStorageState,
   removeScenarioSmokeRows,
   removeScenarioTransactions,
+  removeScenarioPaymentRecords,
   stopScenarioProbeApps,
   clearScenarioBrowserState,
   removeScenarioDisposableUsers,
