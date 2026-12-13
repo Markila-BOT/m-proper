@@ -21,9 +21,8 @@ import {
   ledgerReading,
   NOT_IN_LEDGER,
   occurrenceReading,
+  visibleHistory,
 } from '#/reminders/occurrences'
-
-import { Button } from './ui/button'
 
 const rowControl =
   'rounded-[2px] border border-rule px-2 py-0.5 font-sans text-caption font-semibold text-ink-soft transition-colors hover:text-ink focus-visible:outline-2 focus-visible:outline-print disabled:opacity-40'
@@ -75,7 +74,11 @@ export default function ReminderHistory({
     )
   }
 
-  const occurrences = data?.occurrences ?? []
+  const allOccurrences = data?.occurrences ?? []
+  // The ten-year horizon is storage, not a reading: print the history and the
+  // next twelve months, and say how many far-future rows are held back.
+  const occurrences = visibleHistory(allOccurrences, today)
+  const hiddenOccurrences = allOccurrences.length - occurrences.length
 
   const skip = async (occurrence: PaymentOccurrence) => {
     setSkipFailure(null)
@@ -103,7 +106,7 @@ export default function ReminderHistory({
           {skipFailure}
         </p>
       )}
-      <div className="overflow-x-auto">
+      <div className="hidden overflow-x-auto sm:block">
         <table
           aria-label="Payment history"
           className="w-full min-w-[46rem] border-separate border-spacing-0"
@@ -193,14 +196,13 @@ export default function ReminderHistory({
                   <td className="border-b border-rule px-3 py-2 text-right whitespace-nowrap">
                     {isPending && (
                       <span className="flex justify-end gap-1.5">
-                        <Button
+                        <button
                           type="button"
-                          size="sm"
-                          className="h-7 rounded-[2px] px-2 text-caption"
                           onClick={() => onMarkPaid(occurrence)}
+                          className="rounded-[2px] bg-ink px-2 py-0.5 font-sans text-caption font-semibold text-paper transition-colors hover:opacity-90 focus-visible:outline-2 focus-visible:outline-print"
                         >
                           Mark paid
-                        </Button>
+                        </button>
                         <button
                           type="button"
                           onClick={() => void skip(occurrence)}
@@ -218,7 +220,85 @@ export default function ReminderHistory({
           </tbody>
         </table>
       </div>
-      {occurrences.length === 0 && (
+
+      {/* Below sm the six-column sheet becomes one block per occurrence, so
+          the status and the actions stay visible without a sideways scroll. */}
+      <ul
+        aria-label="Payment history"
+        className="divide-y divide-rule sm:hidden"
+      >
+        {occurrences.map((occurrence) => {
+          const reading = occurrenceReading(occurrence, today)
+          const ledger = ledgerReading(occurrence, ledgerIds)
+          const isPending = occurrence.status === OCCURRENCE_STATUS.PENDING
+          return (
+            <li key={occurrence.id} className="px-1 py-2.5">
+              <div className="flex items-baseline justify-between gap-2">
+                <time
+                  dateTime={occurrence.dueDate}
+                  title={formatDate(occurrence.dueDate)}
+                  className="font-mono text-ledger tabular-nums text-ink-soft"
+                >
+                  {occurrence.dueDate}
+                </time>
+                <span
+                  className={`font-sans text-caption font-semibold tracking-[0.04em] ${
+                    reading === 'Overdue' ? 'text-stamp' : 'text-ink'
+                  }`}
+                >
+                  {reading}
+                </span>
+              </div>
+              <div className="mt-1 flex flex-wrap gap-x-3 gap-y-0.5 font-mono text-ledger tabular-nums text-ink-soft">
+                <span>Expected {formatMoney(occurrence.expectedAmount)}</span>
+                <span className="text-ink">
+                  Paid{' '}
+                  {occurrence.paidAmount === null
+                    ? '—'
+                    : formatMoney(occurrence.paidAmount)}
+                </span>
+              </div>
+              {ledger !== null && (
+                <p
+                  className={`mt-0.5 font-sans text-caption ${
+                    ledger === NOT_IN_LEDGER ? 'text-stamp' : 'text-ink-soft'
+                  }`}
+                >
+                  {ledger}
+                </p>
+              )}
+              {isPending && (
+                <div className="mt-1.5 flex gap-1.5">
+                  <button
+                    type="button"
+                    onClick={() => onMarkPaid(occurrence)}
+                    className="rounded-[2px] bg-ink px-2 py-0.5 font-sans text-caption font-semibold text-paper transition-colors hover:opacity-90 focus-visible:outline-2 focus-visible:outline-print"
+                  >
+                    Mark paid
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => void skip(occurrence)}
+                    disabled={updateOccurrence.isPending}
+                    className={rowControl}
+                  >
+                    Skip
+                  </button>
+                </div>
+              )}
+            </li>
+          )
+        })}
+      </ul>
+
+      {hiddenOccurrences > 0 && (
+        <p className="mt-2 font-mono text-ledger text-ink-soft">
+          Showing the next twelve months; {hiddenOccurrences} later{' '}
+          {hiddenOccurrences === 1 ? 'occurrence is' : 'occurrences are'} held
+          back.
+        </p>
+      )}
+      {allOccurrences.length === 0 && (
         <p className="mt-2 font-mono text-ledger text-ink-soft">
           This reminder has no occurrences yet.
         </p>

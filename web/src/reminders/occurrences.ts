@@ -43,6 +43,44 @@ export function occurrenceReading(
   return occurrence.dueDate < today ? 'Overdue' : 'Pending'
 }
 
+function pad(value: number): string {
+  return String(value).padStart(2, '0')
+}
+
+/** Shift a calendar day by whole months, clamping to the target month's end. */
+function addMonths(date: string, months: number): string {
+  const [year, month, day] = date.split('-').map(Number)
+  const monthIndex = month - 1 + months
+  const targetYear = year + Math.floor(monthIndex / 12)
+  const targetMonth = ((monthIndex % 12) + 12) % 12
+  const lastDay = new Date(
+    Date.UTC(targetYear, targetMonth + 1, 0),
+  ).getUTCDate()
+  return `${targetYear}-${pad(targetMonth + 1)}-${pad(Math.min(day, lastDay))}`
+}
+
+/** The last pending date the history prints: twelve months of look-ahead. */
+export function historyWindowEnd(today: string): string {
+  return addMonths(today, 12)
+}
+
+/**
+ * The rows the history prints: every paid/skipped occurrence (history is
+ * never hidden) and every pending occurrence up to the look-ahead window.
+ * The horizon materializes ten years, but a schedule is not a reading — the
+ * far-future pending rows stay out of the table.
+ */
+export function visibleHistory<
+  T extends { status: OccurrenceStatus; dueDate: string },
+>(occurrences: readonly T[], today: string): T[] {
+  const end = historyWindowEnd(today)
+  return occurrences.filter(
+    (occurrence) =>
+      occurrence.status !== OCCURRENCE_STATUS.PENDING ||
+      occurrence.dueDate <= end,
+  )
+}
+
 export const NOT_IN_LEDGER = 'Linked entry not in the ledger'
 export const IN_LEDGER = 'In the ledger'
 

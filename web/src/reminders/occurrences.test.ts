@@ -3,9 +3,11 @@ import { test } from 'node:test'
 
 import {
   FREQUENCY_LABELS,
+  historyWindowEnd,
   ledgerReading,
   lastPaymentSeed,
   occurrenceReading,
+  visibleHistory,
 } from './occurrences.ts'
 import type { Transaction } from '../types/transactions.ts'
 
@@ -49,6 +51,31 @@ test('a pending occurrence due after today reads Pending', () => {
   assert.equal(
     occurrenceReading(pending('2026-02-15'), '2026-01-01'),
     'Pending',
+  )
+})
+
+// The horizon materializes ten years of pending rows; the table prints every
+// paid/skipped row and the pending ones only through a twelve-month window.
+
+test('the history window ends twelve months after today', () => {
+  assert.equal(historyWindowEnd('2026-01-31'), '2027-01-31')
+  assert.equal(historyWindowEnd('2026-12-13'), '2027-12-13')
+})
+
+test('the history hides pending rows beyond the window but keeps paid rows', () => {
+  const rows = visibleHistory(
+    [
+      { status: 'pending' as const, dueDate: '2025-11-15' },
+      { status: 'paid' as const, dueDate: '2020-01-15' },
+      { status: 'pending' as const, dueDate: '2028-01-15' },
+      { status: 'skipped' as const, dueDate: '2035-01-15' },
+    ],
+    '2026-12-13',
+  )
+
+  assert.deepEqual(
+    rows.map((row) => row.dueDate),
+    ['2025-11-15', '2020-01-15', '2035-01-15'],
   )
 })
 
