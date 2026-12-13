@@ -15,7 +15,7 @@
 // totals strip) carry `surface="transactions"`, because a failed ledger
 // fetch is a different fact from a failed property fetch.
 
-type UnreachableSurface = 'properties' | 'transactions'
+type UnreachableSurface = 'properties' | 'transactions' | 'labels' | 'reminders'
 
 type UnreachableStateProps = {
   // The mount's own placement (the totals strip passes ml-auto so the
@@ -32,6 +32,10 @@ const PROSE: Record<UnreachableSurface, string> = {
   properties: 'The ledger server is unreachable — start the API, then reload.',
   transactions:
     'The ledger server is unreachable — the entries cannot be shown. Start the API, then try again.',
+  labels:
+    'The reminders server is unreachable — the payment labels cannot be shown. Start the API, then try again.',
+  reminders:
+    'The reminders server is unreachable — the reminders and their payment history cannot be shown. Start the API, then try again.',
 }
 
 export function UnreachableState({

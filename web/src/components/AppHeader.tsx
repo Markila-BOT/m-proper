@@ -25,6 +25,7 @@ import { useState } from 'react'
 import type { Ref } from 'react'
 import type { QueryClient } from '@tanstack/react-query'
 import { Link } from '@tanstack/react-router'
+import { FiSettings } from 'react-icons/fi'
 
 import { signOutEverywhere } from '../lib/supabase/sign-out'
 
@@ -112,10 +113,22 @@ export default function AppHeader({
           + Add transaction
         </button>
 
-        {/* Who this ledger belongs to, and the way out. The email is chrome
-            text, so it sits in ink-soft; a failed sign-out takes the same
-            slot in stamp red rather than adding a second line to the rule. */}
+        {/* Who this ledger belongs to, the way to the label manager, and the
+            way out. The email is chrome text, so it sits in ink-soft; a
+            failed sign-out takes the same slot in stamp red rather than
+            adding a second line to the rule. */}
         <div className="flex items-center justify-between gap-x-3 self-stretch lg:self-auto">
+          {/* Settings is the header's quiet control: an icon link, named for
+              assistive tech, sized so the masthead still wraps cleanly below
+              lg. */}
+          <Link
+            to="/settings"
+            aria-label="Settings"
+            className="flex h-9 w-9 shrink-0 items-center justify-center rounded-[2px] text-ink-soft transition-colors hover:text-ink focus-visible:outline-2 focus-visible:outline-print"
+            activeProps={{ className: 'text-ink' }}
+          >
+            <FiSettings className="h-4 w-4" aria-hidden="true" />
+          </Link>
           <p
             role={signOutFailed ? 'alert' : undefined}
             title={signOutFailed ? undefined : (email ?? undefined)}

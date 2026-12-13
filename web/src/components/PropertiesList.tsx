@@ -16,7 +16,10 @@ import {
 } from '../hooks/useProperties'
 import { usePropertySummaries } from '../hooks/usePropertySummaries'
 import { useTransactions } from '../hooks/useTransactions'
-import { propertyDeleteLedgerCopy } from '../transactions/propertyDeletion'
+import {
+  PROPERTY_DELETE_REMINDERS_COPY,
+  propertyDeleteLedgerCopy,
+} from '../transactions/propertyDeletion'
 import type { PropertyDeleteLedgerKnowledge } from '../transactions/propertyDeletion'
 import { FiAlertCircle, FiTrash2 } from 'react-icons/fi'
 import { PropertyTypeIcon } from './PropertyTypeIcon'
@@ -403,11 +406,15 @@ export default function PropertiesList() {
                             </button>
                           </div>
                           {/* The loss the cascade will cause, named before
-                              the operator confirms. */}
+                              the operator confirms: the ledger entries it
+                              counts, then the reminders and their history. */}
                           <p className="font-sans text-caption text-ink-soft">
                             {propertyDeleteLedgerCopy(
                               ledgerDeletionKnowledge(property.id),
                             )}
+                          </p>
+                          <p className="font-sans text-caption text-ink-soft">
+                            {PROPERTY_DELETE_REMINDERS_COPY}
                           </p>
                         </div>
                       )}
@@ -474,11 +481,15 @@ export default function PropertiesList() {
               Delete this property?
             </span>
             {/* The entries the cascade will take, named before the thumb
-                reaches Delete. */}
+                reaches Delete: the ledger count, then the reminders and
+                their history. */}
             <span className="mt-2 block font-sans text-caption text-ink-soft">
               {propertyDeleteLedgerCopy(
                 ledgerDeletionKnowledge(confirmingProperty.id),
               )}
+            </span>
+            <span className="mt-1 block font-sans text-caption text-ink-soft">
+              {PROPERTY_DELETE_REMINDERS_COPY}
             </span>
           </p>
           <div className="grid grid-cols-2 gap-3">

@@ -70,6 +70,14 @@ async function askDeleteProperty(page, name) {
   return confirm;
 }
 
+// What the opened confirm says — the loss named before the operator chooses.
+// The ledger count and, since payment-reminders, the payment reminders and
+// their history print here; the scenario reads the copy rather than assuming
+// a sentence, so the wording stays the app's own.
+async function confirmationCopy(confirm) {
+  return (await confirm.innerText()).trim();
+}
+
 async function cancelPropertyDelete(page, name) {
   await propertyDeleteConfirm(page, name)
     .getByRole('button', { name: 'Keep', exact: true })
@@ -109,5 +117,6 @@ module.exports = {
   askDeleteProperty,
   cancelPropertyDelete,
   propertyDeleteConfirm,
+  confirmationCopy,
   expectUnreachableRegisterState,
 };

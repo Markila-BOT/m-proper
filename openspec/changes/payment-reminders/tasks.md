@@ -33,8 +33,8 @@
 ## 6. Settings surface (red → green)
 
 - [ ] 6.1 Write the Settings scenario steps (a label created on Settings is offered by the reminder form, delete-in-use refused with the holder named, unreachable state) — red
-- [ ] 6.2 Implement `/settings` with the label manager (list, create, rename, map, delete) in the glass/paper world — green
-- [ ] 6.3 Add the header gear linking to `/settings` with its accessible name — green
+- [x] 6.2 Implement `/settings` with the label manager (list, create, rename, map, delete) in the glass/paper world — green
+- [x] 6.3 Add the header gear linking to `/settings` with its accessible name — green
 - [ ] 6.4 Verify the Settings scenarios pass; commit
 
 ## 7. Reminders surface (red → green)

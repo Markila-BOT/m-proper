@@ -1,7 +1,10 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 
-import { propertyDeleteLedgerCopy } from './propertyDeletion.ts'
+import {
+  PROPERTY_DELETE_REMINDERS_COPY,
+  propertyDeleteLedgerCopy,
+} from './propertyDeletion.ts'
 
 // Deleting a property takes its ledger entries with it (the database
 // cascade). The confirmation must name that loss before the operator
@@ -44,4 +47,12 @@ test('an unreadable ledger does not claim there are no entries', () => {
     propertyDeleteLedgerCopy({ kind: 'unknown' }),
     'Could not check its ledger entries; any it has will be deleted with it.',
   )
+})
+
+// The cascade also takes the property's payment reminders and the history
+// recorded against them. That loss is named whatever the ledger count says.
+
+test('the confirmation names the payment reminders and history the cascade takes', () => {
+  assert.match(PROPERTY_DELETE_REMINDERS_COPY, /payment reminders/i)
+  assert.match(PROPERTY_DELETE_REMINDERS_COPY, /history/i)
 })
