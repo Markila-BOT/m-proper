@@ -53,8 +53,8 @@
 
 ## 9. Completion
 
-- [ ] 9.1 Run the full acceptance suite: every existing and new scenario passes, zero pending or undefined steps, no probe rows or labels stranded
-- [ ] 9.2 Craft pass on the new surfaces (better-ui/colors/layout/typography/motion): glass on chrome only, opaque panels, tabular figures, inputs `text-base sm:text-sm`, screenshots at 1440 and 390
-- [ ] 9.3 Verify the Local-Date Rule on the new dates under `TZ=Asia/Manila` and `TZ=America/New_York`
-- [ ] 9.4 Run `openspec validate payment-reminders` and resolve errors (the fenced-gherkin warnings are the validator's known style notices)
-- [ ] 9.5 Record any new surface pattern in `web/DESIGN.md` and the surface brief
+- [x] 9.1 Run the full acceptance suite: every existing and new scenario passes, zero pending or undefined steps, no probe rows or labels stranded
+- [x] 9.2 Craft pass on the new surfaces (better-ui/colors/layout/typography/motion): glass on chrome only, opaque panels, tabular figures, inputs `text-base sm:text-sm`, screenshots at 1440 and 390
+- [x] 9.3 Verify the Local-Date Rule on the new dates under `TZ=Asia/Manila` and `TZ=America/New_York`
+- [x] 9.4 Run `openspec validate payment-reminders` and resolve errors (the fenced-gherkin warnings are the validator's known style notices)
+- [x] 9.5 Record any new surface pattern in `web/DESIGN.md` and the surface brief
