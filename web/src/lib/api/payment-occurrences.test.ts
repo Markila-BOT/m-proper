@@ -8,6 +8,7 @@ import * as schema from '../../../db/schema.ts'
 import {
   findOwnedOccurrenceQuery,
   listOwnedOccurrencesQuery,
+  planOccurrenceUpdate,
   toPaymentOccurrence,
   updateOwnedOccurrenceQuery,
   validateUpdateOccurrence,
@@ -204,6 +205,133 @@ function row(
     ...overrides,
   }
 }
+
+// The transition rules: paid is durable, a payment takes the expected amount
+// as its default, and the paid fields belong to a paid occurrence only.
+
+function planned(
+  overrides: Partial<PaymentOccurrenceRow>,
+  changes: Parameters<typeof planOccurrenceUpdate>[1],
+) {
+  const result = planOccurrenceUpdate(row(overrides), changes)
+
+  assert.ok(result.ok)
+
+  return result.changes
+}
+
+function refused(
+  overrides: Partial<PaymentOccurrenceRow>,
+  changes: Parameters<typeof planOccurrenceUpdate>[1],
+  pattern: RegExp,
+) {
+  const result = planOccurrenceUpdate(row(overrides), changes)
+
+  assert.ok(!result.ok)
+  assert.equal(result.status, 400)
+  assert.match(result.message, pattern)
+}
+
+function paidRow(overrides: Partial<PaymentOccurrenceRow> = {}) {
+  return {
+    status: 'paid',
+    paidDate: '2026-03-16',
+    paidAmount: '4725.00',
+    ...overrides,
+  }
+}
+
+test('defaults a new payment to the stored expected amount', () => {
+  const changes = planned({}, { status: 'paid', paidDate: '2026-03-16' })
+
+  assert.equal(changes.status, 'paid')
+  assert.equal(changes.paidAmount, 4500)
+  assert.equal(changes.paidDate, '2026-03-16')
+})
+
+test('defaults a new payment to the expected amount in the same body', () => {
+  const changes = planned(
+    {},
+    { status: 'paid', paidDate: '2026-03-16', expectedAmount: 5200 },
+  )
+
+  assert.equal(changes.paidAmount, 5200)
+})
+
+test('keeps an explicit paid amount', () => {
+  const changes = planned(
+    {},
+    { status: 'paid', paidDate: '2026-03-16', paidAmount: 4725 },
+  )
+
+  assert.equal(changes.paidAmount, 4725)
+})
+
+test('rejects returning a paid occurrence to pending', () => {
+  refused(paidRow(), { status: 'pending' }, /paid/i)
+})
+
+test('rejects returning a paid occurrence to skipped', () => {
+  refused(paidRow(), { status: 'skipped' }, /paid/i)
+})
+
+test('requires a paid date when marking an occurrence paid', () => {
+  refused({}, { status: 'paid' }, /paid date/i)
+  refused({}, { status: 'paid', paidDate: null }, /paid date/i)
+})
+
+test('clears the paid fields when a pending occurrence is skipped', () => {
+  const changes = planned({}, { status: 'skipped' })
+
+  assert.equal(changes.status, 'skipped')
+  assert.equal(changes.paidDate, null)
+  assert.equal(changes.paidAmount, null)
+  assert.equal(changes.linkedTransactionId, null)
+})
+
+test('clears the paid fields and ledger link when a skipped occurrence returns to pending', () => {
+  const changes = planned(
+    {
+      status: 'skipped',
+      linkedTransactionId: 'c4d5e6f7-a8b9-4c0d-8e1f-2a3b4c5d6e7f',
+    },
+    { status: 'pending' },
+  )
+
+  assert.equal(changes.status, 'pending')
+  assert.equal(changes.paidDate, null)
+  assert.equal(changes.paidAmount, null)
+  assert.equal(changes.linkedTransactionId, null)
+})
+
+test('rejects paid fields on an occurrence that is not paid', () => {
+  refused({}, { paidAmount: 4725 }, /paid/i)
+  refused(
+    {},
+    { linkedTransactionId: 'c4d5e6f7-a8b9-4c0d-8e1f-2a3b4c5d6e7f' },
+    /paid/i,
+  )
+})
+
+test('corrects the paid amount and ledger link of a paid occurrence', () => {
+  const changes = planned(paidRow(), {
+    paidAmount: 4800,
+    linkedTransactionId: 'c4d5e6f7-a8b9-4c0d-8e1f-2a3b4c5d6e7f',
+  })
+
+  assert.equal(changes.paidAmount, 4800)
+  assert.equal(
+    changes.linkedTransactionId,
+    'c4d5e6f7-a8b9-4c0d-8e1f-2a3b4c5d6e7f',
+  )
+})
+
+test('edits the expected amount of a paid occurrence without touching the payment', () => {
+  const changes = planned(paidRow(), { expectedAmount: 5200 })
+
+  assert.equal(changes.expectedAmount, 5200)
+  assert.equal(changes.paidAmount, undefined)
+})
 
 test('maps a pending row to the wire occurrence', () => {
   assert.deepEqual(toPaymentOccurrence(row()), {

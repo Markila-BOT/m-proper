@@ -2,7 +2,7 @@
 
 // Step definitions for the payment-reminders capability (the
 // payment-reminders delta), covering the API scenarios this change's tasks
-// 2.2 and 3.1 own:
+// 2.2, 3.1, and 4.1 own:
 //
 //   - owner scoping: another landlord's rows are invisible and read as 404, a
 //     reminder cannot name a property the caller does not own, and an
@@ -12,7 +12,16 @@
 //   - the reminder definition: a quarterly create with its default amount, and
 //     the invalid due day refusal;
 //   - generation: the month-end clamp, the quarterly step, the annual month,
-//     the one-off's single date, and the open-ended horizon.
+//     the one-off's single date, and the open-ended horizon;
+//   - the occurrence lifecycle: a per-period expected amount, paid (expected vs
+//     actual), skipped, the ledger link, regeneration preserving paid and
+//     skipped history, reminder deletion taking its history, and the
+//     validation envelope.
+//
+// The occurrence lifecycle scenarios act on PATCH /api/payment-occurrences/{id},
+// which this change has not implemented yet (task 4.2), so they are red by
+// design at this step. Their arrangements are real API writes, so the only
+// reason they fail is the missing route.
 //
 // Every request carries the harness's cookie session — test owner A through
 // `seededSubject('primary')` (the default), test owner B through
@@ -34,6 +43,14 @@ const {
   listedReminders,
   reminderDetail,
   dueDatesOf,
+  readReminderDetail,
+  occurrencesInYear,
+  pendingOccurrences,
+  firstDuePendingOccurrence,
+  occurrenceById,
+  historyFieldsOf,
+  updateOccurrence,
+  updateReminderRule,
   labelsNamed,
   clearLabelsNamed,
   arrangeOwnedProperty,
@@ -589,4 +606,612 @@ Then('no occurrence falls after that horizon end', async function () {
     [],
     `no occurrence may fall after the horizon end ${horizonEnd}`
   );
+});
+
+// ===========================================================================
+// Rule: Each occurrence carries its own expected amount
+// ===========================================================================
+
+Given('a monthly reminder has occurrences in 2026 and 2027 at 4500', async function () {
+  await arrangeGeneratingReminder(this, {
+    frequency: 'monthly',
+    startDate: '2026-01-15',
+    dueDay: 15,
+    defaultAmount: 4500,
+  });
+  this.reminderDetail = await readReminderDetail(
+    this,
+    this.subjectReminder.id,
+    this.reminderToday
+  );
+
+  // The scenario spans two calendar years, so both must be materialized and
+  // both must start at the reminder's default amount.
+  for (const year of [2026, 2027]) {
+    const rows = occurrencesInYear(this.reminderDetail, year);
+    assert.ok(
+      rows.length > 0,
+      `the arrangement must materialize occurrences in ${year} ` +
+        `(got ${this.reminderDetail.occurrences.length} rows through ${this.reminderDetail.horizonEnd})`
+    );
+    for (const row of rows) {
+      assert.strictEqual(
+        row.expectedAmount,
+        4500,
+        `${row.dueDate} must start at the reminder's 4500 default amount (got ${row.expectedAmount})`
+      );
+    }
+  }
+});
+
+When("the operator changes the 2027 occurrence's expected amount to 5200", async function () {
+  // One period costs more: the edit names a single occurrence, never the year.
+  this.patchedOccurrence = occurrencesInYear(this.reminderDetail, 2027)[0];
+  this.occurrenceUpdateResponse = await updateOccurrence(
+    this,
+    this.patchedOccurrence.id,
+    { expectedAmount: 5200 },
+    `changing the ${this.patchedOccurrence.dueDate} occurrence's expected amount`
+  );
+  this.updatedDetail = await readReminderDetail(
+    this,
+    this.subjectReminder.id,
+    this.reminderToday
+  );
+});
+
+Then('the 2027 occurrence reads 5200', async function () {
+  const patched = occurrenceById(this.updatedDetail, this.patchedOccurrence.id);
+  assert.strictEqual(
+    patched.expectedAmount,
+    5200,
+    `the edited occurrence ${patched.dueDate} must read 5200 (got ${patched.expectedAmount})`
+  );
+  assert.strictEqual(
+    patched.dueDate,
+    this.patchedOccurrence.dueDate,
+    'an amount edit must not move the due date'
+  );
+
+  // The rest of 2027 keeps the reminder's amount: one occurrence's edit is its
+  // own, not the year's.
+  const siblings = occurrencesInYear(this.updatedDetail, 2027).filter(
+    (row) => row.id !== patched.id
+  );
+  assert.ok(siblings.length > 0, 'the 2027 schedule must hold more than the edited occurrence');
+  for (const row of siblings) {
+    assert.strictEqual(
+      row.expectedAmount,
+      4500,
+      `${row.dueDate} must keep the default 4500 while ${patched.dueDate} reads 5200 ` +
+        `(got ${row.expectedAmount})`
+    );
+  }
+});
+
+Then('the 2026 occurrence still reads 4500', async function () {
+  const rows = occurrencesInYear(this.updatedDetail, 2026);
+  assert.ok(rows.length > 0, 'the 2026 schedule must still be there');
+  for (const row of rows) {
+    assert.strictEqual(
+      row.expectedAmount,
+      4500,
+      `the earlier year's ${row.dueDate} must still read 4500 (got ${row.expectedAmount})`
+    );
+  }
+  assert.strictEqual(
+    this.updatedDetail.defaultAmount,
+    4500,
+    'editing one occurrence must not move the reminder’s default amount'
+  );
+});
+
+// ===========================================================================
+// Rule: Occurrences are paid, skipped, or pending
+// ===========================================================================
+
+Given('a pending occurrence has an expected amount of 4500', async function () {
+  await arrangeGeneratingReminder(this, {
+    frequency: 'monthly',
+    startDate: '2026-01-15',
+    dueDay: 15,
+    defaultAmount: 4500,
+  });
+  this.reminderDetail = await readReminderDetail(
+    this,
+    this.subjectReminder.id,
+    this.reminderToday
+  );
+
+  const pending = pendingOccurrences(this.reminderDetail);
+  assert.ok(pending.length > 0, 'the arrangement must leave a pending occurrence to pay');
+  this.subjectOccurrence = pending[0];
+  assert.strictEqual(
+    this.subjectOccurrence.expectedAmount,
+    4500,
+    `the pending occurrence ${this.subjectOccurrence.dueDate} must expect 4500 ` +
+      `(got ${this.subjectOccurrence.expectedAmount})`
+  );
+});
+
+When('the operator marks it paid with an actual amount of 4725 on 2026-03-16', async function () {
+  assert.ok(
+    this.subjectOccurrence && this.subjectOccurrence.id,
+    'the Given must have arranged the pending occurrence the scenario pays'
+  );
+  this.occurrenceUpdateResponse = await updateOccurrence(
+    this,
+    this.subjectOccurrence.id,
+    { status: 'paid', paidAmount: 4725, paidDate: '2026-03-16' },
+    `marking ${this.subjectOccurrence.dueDate} paid`
+  );
+  this.updatedDetail = await readReminderDetail(
+    this,
+    this.subjectReminder.id,
+    this.reminderToday
+  );
+});
+
+Then('the occurrence reads paid with expected 4500, paid 4725, and paid date 2026-03-16', async function () {
+  const occurrence = occurrenceById(this.updatedDetail, this.subjectOccurrence.id);
+  assert.strictEqual(occurrence.dueDate, this.subjectOccurrence.dueDate, 'the paid row keeps its due date');
+  assert.strictEqual(occurrence.status, 'paid', `the occurrence must read paid (got ${occurrence.status})`);
+  assert.strictEqual(
+    occurrence.expectedAmount,
+    4500,
+    `the expected amount must survive the payment (got ${occurrence.expectedAmount})`
+  );
+  assert.strictEqual(
+    occurrence.paidAmount,
+    4725,
+    `the occurrence must carry the actual amount 4725 (got ${occurrence.paidAmount})`
+  );
+  assert.strictEqual(
+    occurrence.paidDate,
+    '2026-03-16',
+    `the occurrence must carry the paid date 2026-03-16 (got ${occurrence.paidDate})`
+  );
+
+  // The first write already answered with the same row: paid is what the API
+  // says, not only what a later read computes.
+  const answered = this.occurrenceUpdateResponse.body.data;
+  assert.strictEqual(answered.status, 'paid', 'the PATCH response must carry the paid status');
+  assert.strictEqual(answered.paidAmount, 4725, 'the PATCH response must carry the actual amount');
+  assert.strictEqual(answered.paidDate, '2026-03-16', 'the PATCH response must carry the paid date');
+  assert.strictEqual(answered.expectedAmount, 4500, 'the PATCH response must keep the expected amount');
+});
+
+Given('a pending occurrence is due', async function () {
+  // A schedule that already began: the earliest due rows are real, due, and
+  // still pending, and later ones remain pending behind them.
+  await arrangeGeneratingReminder(this, {
+    frequency: 'monthly',
+    startDate: '2025-11-15',
+    dueDay: 15,
+    defaultAmount: 4500,
+  });
+  this.reminderDetail = await readReminderDetail(
+    this,
+    this.subjectReminder.id,
+    this.reminderToday
+  );
+
+  this.subjectOccurrence = firstDuePendingOccurrence(this.reminderDetail, this.reminderToday);
+  const stillPending = pendingOccurrences(this.reminderDetail);
+  assert.ok(
+    stillPending.length > 1,
+    'the arrangement must leave a later pending occurrence, so leaving the pending list is visible'
+  );
+});
+
+When('the operator marks it skipped', async function () {
+  assert.ok(
+    this.subjectOccurrence && this.subjectOccurrence.id,
+    'the Given must have arranged the due pending occurrence the scenario skips'
+  );
+  this.occurrenceUpdateResponse = await updateOccurrence(
+    this,
+    this.subjectOccurrence.id,
+    { status: 'skipped' },
+    `marking ${this.subjectOccurrence.dueDate} skipped`
+  );
+  this.updatedDetail = await readReminderDetail(
+    this,
+    this.subjectReminder.id,
+    this.reminderToday
+  );
+});
+
+Then('the occurrence reads skipped', async function () {
+  const occurrence = occurrenceById(this.updatedDetail, this.subjectOccurrence.id);
+  assert.strictEqual(
+    occurrence.status,
+    'skipped',
+    `the occurrence must read skipped (got ${occurrence.status})`
+  );
+  assert.strictEqual(
+    occurrence.dueDate,
+    this.subjectOccurrence.dueDate,
+    'a skip must not move the due date'
+  );
+
+  // It left the pending list: the reminder's next pending due is now a later
+  // row, and no pending occurrence keeps that date.
+  const pending = pendingOccurrences(this.updatedDetail);
+  assert.ok(
+    !pending.some((row) => row.dueDate === this.subjectOccurrence.dueDate),
+    `the skipped ${this.subjectOccurrence.dueDate} must not remain pending`
+  );
+  assert.ok(
+    this.updatedDetail.nextDueDate !== null &&
+      this.updatedDetail.nextDueDate > this.subjectOccurrence.dueDate,
+    `the next pending due must move past the skipped ${this.subjectOccurrence.dueDate} ` +
+      `(got ${this.updatedDetail.nextDueDate})`
+  );
+});
+
+Given('a pending occurrence is marked paid', async function () {
+  await arrangeGeneratingReminder(this, {
+    frequency: 'monthly',
+    startDate: '2025-11-15',
+    dueDay: 15,
+    defaultAmount: 4500,
+  });
+  this.reminderDetail = await readReminderDetail(
+    this,
+    this.subjectReminder.id,
+    this.reminderToday
+  );
+
+  this.subjectOccurrence = firstDuePendingOccurrence(this.reminderDetail, this.reminderToday);
+  // No amount is named: a paid occurrence takes the expected amount by default.
+  this.paidOccurrenceResponse = await updateOccurrence(
+    this,
+    this.subjectOccurrence.id,
+    { status: 'paid', paidDate: this.subjectOccurrence.dueDate },
+    `marking ${this.subjectOccurrence.dueDate} paid`
+  );
+  assert.strictEqual(
+    this.paidOccurrenceResponse.body.data.status,
+    'paid',
+    'the Given must leave the occurrence paid before the link is recorded'
+  );
+  this.paidOccurrence = this.paidOccurrenceResponse.body.data;
+});
+
+When('the operator records the linked ledger expense and stores its transaction id', async function () {
+  assert.ok(
+    this.paidOccurrence && this.paidOccurrence.id,
+    'the Given must have marked the occurrence paid first'
+  );
+
+  // The handshake's second step: the ledger entry is created through the API,
+  // then its transaction id is stored on the occurrence (design decision 5).
+  this.ledgerExpenseResponse = await this.postProbeTransaction({
+    propertyId: this.reminderProperty.id,
+    type: 'expense',
+    category: 'Property Taxes',
+    amount: this.paidOccurrence.paidAmount ?? this.paidOccurrence.expectedAmount,
+    date: this.paidOccurrence.paidDate ?? this.paidOccurrence.dueDate,
+  });
+  assert.strictEqual(
+    this.ledgerExpenseResponse.status,
+    201,
+    `arrangement failed: the linked ledger expense was not created ` +
+      `(HTTP ${this.ledgerExpenseResponse.status}: ${this.ledgerExpenseResponse.text && this.ledgerExpenseResponse.text.slice(0, 200)})`
+  );
+  this.ledgerTransactionId = this.ledgerExpenseResponse.body.data.id;
+
+  this.occurrenceUpdateResponse = await updateOccurrence(
+    this,
+    this.paidOccurrence.id,
+    { linkedTransactionId: this.ledgerTransactionId },
+    `storing the ledger link on ${this.paidOccurrence.dueDate}`
+  );
+});
+
+Then('the occurrence returns that same ledger link', async function () {
+  const detail = await readReminderDetail(this, this.subjectReminder.id, this.reminderToday);
+  const occurrence = occurrenceById(detail, this.paidOccurrence.id);
+  assert.strictEqual(
+    occurrence.status,
+    'paid',
+    'storing the link must not disturb the paid status'
+  );
+  assert.strictEqual(
+    occurrence.linkedTransactionId,
+    this.ledgerTransactionId,
+    `the occurrence must return the ledger link ${this.ledgerTransactionId} ` +
+      `(got ${JSON.stringify(occurrence.linkedTransactionId)})`
+  );
+  assert.strictEqual(
+    this.occurrenceUpdateResponse.body.data.linkedTransactionId,
+    this.ledgerTransactionId,
+    'the PATCH response must carry the same ledger link'
+  );
+});
+
+// ===========================================================================
+// Rule: Editing a reminder preserves paid history
+// ===========================================================================
+
+Given(
+  'a reminder has one paid past occurrence, one skipped past occurrence, and unpaid future occurrences',
+  async function () {
+    // The schedule straddles the fixed day: some rows are already past, the
+    // rest are unpaid and still ahead, which is what a rule change may replace.
+    await arrangeGeneratingReminder(this, {
+      frequency: 'monthly',
+      startDate: '2025-01-15',
+      dueDay: 15,
+      defaultAmount: 4500,
+    });
+    this.reminderDetail = await readReminderDetail(
+      this,
+      this.subjectReminder.id,
+      this.reminderToday
+    );
+
+    const past = this.reminderDetail.occurrences.filter(
+      (row) => row.dueDate < this.reminderToday
+    );
+    const future = this.reminderDetail.occurrences.filter(
+      (row) => row.dueDate >= this.reminderToday
+    );
+    assert.ok(
+      past.length >= 5,
+      `the arrangement must leave past occurrences to record (got ${past.length})`
+    );
+    assert.ok(
+      future.length > 0,
+      'the arrangement must leave unpaid future occurrences to regenerate'
+    );
+    for (const row of future) {
+      assert.strictEqual(
+        row.status,
+        'pending',
+        `every future occurrence must start unpaid (${row.dueDate} reads ${row.status})`
+      );
+    }
+
+    // One past row is money that moved, one is money that was skipped. Both are
+    // history the rule change must not touch.
+    this.paidPast = past[2];
+    this.skippedPast = past[4];
+    await updateOccurrence(
+      this,
+      this.paidPast.id,
+      {
+        status: 'paid',
+        paidAmount: this.paidPast.expectedAmount,
+        paidDate: this.paidPast.dueDate,
+      },
+      `marking the past ${this.paidPast.dueDate} occurrence paid`
+    );
+    await updateOccurrence(
+      this,
+      this.skippedPast.id,
+      { status: 'skipped' },
+      `marking the past ${this.skippedPast.dueDate} occurrence skipped`
+    );
+
+    // The history as recorded, part-way through the scenario: the Then compares
+    // this exact shape against the rows the rule change leaves behind.
+    const recorded = await readReminderDetail(
+      this,
+      this.subjectReminder.id,
+      this.reminderToday
+    );
+    this.reminderDetail = recorded;
+    this.historyBefore = {
+      paid: historyFieldsOf(occurrenceById(recorded, this.paidPast.id)),
+      skipped: historyFieldsOf(occurrenceById(recorded, this.skippedPast.id)),
+    };
+    assert.strictEqual(this.historyBefore.paid.status, 'paid', 'the paid row must be recorded as paid');
+    assert.strictEqual(
+      this.historyBefore.skipped.status,
+      'skipped',
+      'the skipped row must be recorded as skipped'
+    );
+    this.futureUnpaidBefore = future.map((row) => row.dueDate);
+  }
+);
+
+When('the operator changes its recurrence', async function () {
+  assert.ok(
+    this.subjectReminder && this.subjectReminder.id,
+    'the Given must have arranged the reminder the scenario changes'
+  );
+  // Monthly becomes quarterly: every unpaid future date must be rearranged,
+  // while the paid and skipped past rows stay exactly as they were.
+  this.reminderUpdateResponse = await updateReminderRule(
+    this,
+    this.subjectReminder.id,
+    { frequency: 'quarterly' },
+    'changing the reminder’s recurrence'
+  );
+  this.updatedDetail = await readReminderDetail(
+    this,
+    this.subjectReminder.id,
+    this.reminderToday
+  );
+  assert.strictEqual(
+    this.updatedDetail.frequency,
+    'quarterly',
+    `the reminder must now carry the quarterly rule (got ${this.updatedDetail.frequency})`
+  );
+});
+
+Then('the paid and skipped occurrences remain unchanged', async function () {
+  for (const kind of ['paid', 'skipped']) {
+    const before = this.historyBefore[kind];
+    const after = historyFieldsOf(occurrenceById(this.updatedDetail, before.id));
+    assert.deepStrictEqual(
+      after,
+      before,
+      `the ${before.status} occurrence ${before.dueDate} must survive the rule change unchanged ` +
+        `(before ${JSON.stringify(before)}, after ${JSON.stringify(after)})`
+    );
+  }
+});
+
+Then('the unpaid future occurrences are regenerated for the new rule', async function () {
+  const regenerated = this.updatedDetail.occurrences.filter(
+    (row) => row.dueDate >= this.reminderToday && row.status === 'pending'
+  );
+  assert.ok(
+    regenerated.length > 0,
+    'a rule change must leave unpaid future occurrences behind, not a gap'
+  );
+
+  // Quarterly from a January start: Jan, Apr, Jul, Oct, on the due day.
+  for (const row of regenerated) {
+    const month = Number(row.dueDate.slice(5, 7));
+    assert.ok(
+      [1, 4, 7, 10].includes(month),
+      `a quarterly rule from January must fall in Jan/Apr/Jul/Oct (got ${row.dueDate})`
+    );
+    assert.strictEqual(
+      row.dueDate.slice(8, 10),
+      '15',
+      `the regenerated rows keep the due day (got ${row.dueDate})`
+    );
+  }
+  assert.strictEqual(
+    regenerated[0].dueDate,
+    '2026-01-15',
+    `the first unpaid future date must be the new rule's 2026-01-15 ` +
+      `(got ${regenerated[0].dueDate})`
+  );
+
+  // The old monthly rows are gone, not merely outnumbered: a February date the
+  // quarterly rule never produces may not survive.
+  assert.ok(
+    !this.updatedDetail.occurrences.some((row) => row.dueDate === '2026-02-15'),
+    'the monthly 2026-02-15 must not survive a change to quarterly'
+  );
+  assert.ok(
+    this.futureUnpaidBefore.includes('2026-02-15'),
+    'the arrangement must have begun with the monthly 2026-02-15 row it replaces'
+  );
+});
+
+Then('no two occurrences share a due date', async function () {
+  const dates = this.updatedDetail.occurrences.map((row) => row.dueDate);
+  assert.strictEqual(
+    new Set(dates).size,
+    dates.length,
+    `regeneration must not duplicate a due date (got ${dates.join(', ')})`
+  );
+  // The history reader asserts the same thing in order, so the rule change is
+  // held to the read contract as well as to this scenario's own count.
+  assert.deepStrictEqual(
+    dueDatesOf(this.updatedDetail),
+    dates,
+    'the regenerated schedule must read oldest first without a repeated date'
+  );
+});
+
+// ===========================================================================
+// Rule: Deleting a reminder deletes its history
+// ===========================================================================
+
+Given('a reminder has occurrences', async function () {
+  await arrangeGeneratingReminder(this, {
+    frequency: 'monthly',
+    startDate: '2026-01-15',
+    dueDay: 15,
+  });
+  this.reminderDetail = await readReminderDetail(
+    this,
+    this.subjectReminder.id,
+    this.reminderToday
+  );
+  assert.ok(
+    this.reminderDetail.occurrences.length > 0,
+    'the arrangement must materialize at least one occurrence to delete with the reminder'
+  );
+  this.deletedOccurrence = this.reminderDetail.occurrences[0];
+});
+
+When('the operator deletes the reminder', async function () {
+  assert.ok(
+    this.subjectReminder && this.subjectReminder.id,
+    'the Given must have arranged the reminder the scenario deletes'
+  );
+  this.reminderDeleteResponse = await this.deletePaymentReminderById(this.subjectReminder.id);
+});
+
+Then('the reminder is gone', async function () {
+  assertEnvelope(this.reminderDeleteResponse, { status: 200, success: true });
+
+  const response = await this.getPaymentReminderById(
+    this.subjectReminder.id,
+    {},
+    { today: this.reminderToday }
+  );
+  const body = assertEnvelope(response, { status: 404, success: false });
+  assert.ok(!('data' in body), 'the 404 must carry no data, so the deleted reminder is not echoed');
+});
+
+Then('its occurrences are gone with it', async function () {
+  // The occurrence route is PATCH-only and not implemented yet (task 4.2), so
+  // the app's own not-found answer is all a PATCH receives today. The envelope
+  // and the 404 are both required, so a crash page or a writable orphan fails
+  // here; the reminder's own 404 above is the part that is unambiguous now.
+  const response = await this.patchPaymentOccurrence(this.deletedOccurrence.id, {
+    expectedAmount: 1,
+    today: this.reminderToday,
+  });
+  assert.strictEqual(
+    response.status,
+    404,
+    `the deleted reminder’s occurrence ${this.deletedOccurrence.dueDate} must not be writable ` +
+      `(got HTTP ${response.status}: ${response.text && response.text.slice(0, 200)})`
+  );
+  assertEnvelope(response, { status: 404, success: false });
+});
+
+// ===========================================================================
+// Rule: The reminders API follows the envelope contract
+// ===========================================================================
+
+When('the operator submits a reminder whose end date is before its start date', async function () {
+  this.refusedReminderPayload = this.paymentReminderPayload({
+    propertyId: this.reminderProperty.id,
+    labelId: this.reminderLabel.id,
+    startDate: '2026-06-15',
+    endDate: '2026-01-15',
+  });
+  await this.postPaymentReminder(this.refusedReminderPayload);
+});
+
+Then('the response has success false', async function () {
+  const body = this.lastResponse().body;
+  assert.ok(body, `a validation refusal must still be an envelope, got: ${this.lastResponse().text?.slice(0, 200)}`);
+  assert.strictEqual(
+    body.success,
+    false,
+    `a validation refusal must read success false (got ${JSON.stringify(body.success)})`
+  );
+  assert.strictEqual(typeof body.message, 'string', 'the refusal must carry a message');
+  assert.ok(!('data' in body), 'the refusal must carry no data');
+});
+
+Then('its message names the end date problem', async function () {
+  const body = this.lastResponse().body;
+  assert.match(
+    body.message,
+    /end date/i,
+    `the refusal must name the end date problem (got "${body.message}")`
+  );
+  assert.match(
+    body.message,
+    /start date/i,
+    `the refusal must say what the end date is compared against (got "${body.message}")`
+  );
+});
+
+Then('the status is 400', async function () {
+  assertEnvelope(this.lastResponse(), { status: 400, success: false });
 });

@@ -32,6 +32,12 @@ export const INVALID_LEDGER_LINK_MESSAGE =
   'Invalid linked transaction ID. It must be a string or null'
 export const EMPTY_OCCURRENCE_UPDATE_MESSAGE =
   'Invalid update. Provide at least one occurrence field'
+export const PAID_IS_DURABLE_MESSAGE =
+  'Invalid status. A paid occurrence cannot return to pending or skipped'
+export const PAID_DATE_REQUIRED_MESSAGE =
+  'Invalid update. Marking an occurrence paid requires a paid date'
+export const PAID_FIELDS_NEED_PAID_MESSAGE =
+  'Invalid update. A paid amount, paid date, or ledger link belongs to a paid occurrence'
 
 /** The columns a PATCH may move; `today` steers the paid-date default only. */
 export interface PaymentOccurrenceChanges {
@@ -207,6 +213,65 @@ export function toPaymentOccurrence(
     createdAt: row.createdAt.toISOString(),
     updatedAt: row.updatedAt.toISOString(),
   }
+}
+
+export type OccurrenceUpdatePlan =
+  | { ok: true; changes: PaymentOccurrenceChanges }
+  | { ok: false; status: 400; message: string }
+
+/**
+ * The lifecycle rules an update must satisfy (design decisions 2 and 5): paid is
+ * durable, a new payment dates itself and defaults its amount to the expected
+ * amount, and the paid fields belong to a paid occurrence only.
+ */
+export function planOccurrenceUpdate(
+  stored: Pick<PaymentOccurrenceRow, 'status' | 'expectedAmount'>,
+  changes: PaymentOccurrenceChanges,
+): OccurrenceUpdatePlan {
+  const targetStatus = changes.status ?? stored.status
+
+  if (
+    changes.status !== undefined &&
+    changes.status !== stored.status &&
+    stored.status === OCCURRENCE_STATUS.PAID
+  ) {
+    return invalid(PAID_IS_DURABLE_MESSAGE)
+  }
+
+  const touchesPaidFields =
+    changes.paidDate !== undefined ||
+    changes.paidAmount !== undefined ||
+    changes.linkedTransactionId !== undefined
+
+  if (touchesPaidFields && targetStatus !== OCCURRENCE_STATUS.PAID) {
+    return invalid(PAID_FIELDS_NEED_PAID_MESSAGE)
+  }
+
+  const planned: PaymentOccurrenceChanges = { ...changes }
+  const firstPayment =
+    changes.status === OCCURRENCE_STATUS.PAID &&
+    stored.status !== OCCURRENCE_STATUS.PAID
+
+  if (firstPayment) {
+    if (changes.paidDate === undefined || changes.paidDate === null) {
+      return invalid(PAID_DATE_REQUIRED_MESSAGE)
+    }
+
+    if (changes.paidAmount === undefined) {
+      planned.paidAmount =
+        changes.expectedAmount ?? Number(stored.expectedAmount)
+    }
+  }
+
+  // A skip or a return to pending is a decision, not a money reversal: the
+  // payment reading and the ledger link are cleared with it.
+  if (changes.status !== undefined && targetStatus !== OCCURRENCE_STATUS.PAID) {
+    planned.paidDate = null
+    planned.paidAmount = null
+    planned.linkedTransactionId = null
+  }
+
+  return { ok: true, changes: planned }
 }
 
 /** The history of one reminder, oldest due date first. */

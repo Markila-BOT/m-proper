@@ -75,6 +75,107 @@ function dueDatesOf(detail) {
   return dates;
 }
 
+// --- occurrence readers and pickers ---
+
+// The detail read a scenario repeats after each state change, always with the
+// same fixed day the arrangement created the reminder with.
+async function readReminderDetail(world, reminderId, today) {
+  return reminderDetail(
+    await world.getPaymentReminderById(reminderId, {}, { today }),
+    'the reminder read by id'
+  );
+}
+
+// The occurrences of one calendar year, in the API's own (oldest-first) order.
+function occurrencesInYear(detail, year) {
+  return detail.occurrences.filter((occurrence) => occurrence.dueDate.startsWith(`${year}-`));
+}
+
+// The pending occurrences, oldest first.
+function pendingOccurrences(detail) {
+  return detail.occurrences.filter((occurrence) => occurrence.status === 'pending');
+}
+
+// The earliest pending occurrence that is due on or before `today`: the row an
+// operator would act on now, and the one whose status change moves the
+// reminder's next pending due date.
+function firstDuePendingOccurrence(detail, today) {
+  const due = pendingOccurrences(detail).filter((occurrence) => occurrence.dueDate <= today);
+  assert.ok(
+    due.length > 0,
+    `the arrangement must leave a pending occurrence due on or before ${today} ` +
+      `(got ${detail.occurrences.map((row) => `${row.dueDate}:${row.status}`).slice(0, 4).join(', ')}…)`
+  );
+  return due[0];
+}
+
+// One occurrence of a detail read by id; a vanished row is a failed assertion,
+// not a TypeError.
+function occurrenceById(detail, id) {
+  const found = detail.occurrences.find((occurrence) => occurrence.id === id);
+  assert.ok(
+    found,
+    `the occurrence ${id} must still be in the reminder's history ` +
+      `(it holds ${detail.occurrences.map((row) => row.id).join(', ')})`
+  );
+  return found;
+}
+
+// The fields that make up one occurrence's history, compared whole when a
+// scenario asserts that an edit preserved it.
+function historyFieldsOf(occurrence) {
+  return {
+    id: occurrence.id,
+    dueDate: occurrence.dueDate,
+    expectedAmount: occurrence.expectedAmount,
+    status: occurrence.status,
+    paidDate: occurrence.paidDate,
+    paidAmount: occurrence.paidAmount,
+    linkedTransactionId: occurrence.linkedTransactionId,
+  };
+}
+
+// --- the occurrence write the lifecycle scenarios need ---
+
+// PATCHes one occurrence with the fixed local day and insists on the update
+// contract (200, an envelope, the updated row). The failure message names the
+// intent, so a missing route reads as "marking … failed (HTTP 404 …)" rather
+// than as a bare status mismatch.
+async function updateOccurrence(world, occurrenceId, changes, intent) {
+  const response = await world.patchPaymentOccurrence(occurrenceId, {
+    today: REMINDER_TODAY,
+    ...changes,
+  });
+  assert.ok(
+    response.body &&
+      response.status === 200 &&
+      response.body.success === true &&
+      response.body.data !== undefined,
+    `${intent} failed: the occurrence PATCH must answer 200 with the updated row ` +
+      `(HTTP ${response.status}: ${response.text && response.text.slice(0, 200)})`
+  );
+  assertOccurrenceRow(response.body.data, { label: `${intent} response` });
+  return response;
+}
+
+// PATCHes a reminder's rule, insisting on the same update contract.
+async function updateReminderRule(world, reminderId, changes, intent = 'the reminder edit') {
+  const response = await world.patchPaymentReminder(reminderId, {
+    today: REMINDER_TODAY,
+    ...changes,
+  });
+  assert.ok(
+    response.body &&
+      response.status === 200 &&
+      response.body.success === true &&
+      response.body.data !== undefined,
+    `${intent} failed: the reminder PATCH must answer 200 with the updated summary ` +
+      `(HTTP ${response.status}: ${response.text && response.text.slice(0, 200)})`
+  );
+  assertPaymentReminderRow(response.body.data, { label: `${intent} response` });
+  return response;
+}
+
 // --- the currency of a label ("Realty Tax" and its case variants) ---
 
 function sameName(left, right) {
@@ -218,6 +319,14 @@ module.exports = {
   listedReminders,
   reminderDetail,
   dueDatesOf,
+  readReminderDetail,
+  occurrencesInYear,
+  pendingOccurrences,
+  firstDuePendingOccurrence,
+  occurrenceById,
+  historyFieldsOf,
+  updateOccurrence,
+  updateReminderRule,
   labelsNamed,
   clearLabelsNamed,
   arrangeOwnedProperty,

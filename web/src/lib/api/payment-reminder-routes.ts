@@ -92,7 +92,9 @@ function todayFromRequest(request: Request): ResolvedToday {
  * Materializes the due dates this read must add. Only an open-ended reminder
  * grows: an end-dated schedule was complete when it was created or edited.
  * `unique (reminder_id, due_date)` makes an existing date a no-op, so a repeat
- * read never duplicates a row or resets an edited amount.
+ * read never duplicates a row or resets an edited amount. A read extends the
+ * horizon only: past dates are the create's or the edit's to place, so an edit
+ * that deliberately left a past date alone is not backfilled here.
  */
 async function materializeOccurrences(
   database: AppDatabase,
@@ -110,7 +112,7 @@ async function materializeOccurrences(
     endDate: row.endDate,
     dueDay: row.dueDay,
     today,
-  })
+  }).filter((dueDate) => dueDate >= today)
 
   if (dates.length === 0) {
     return false

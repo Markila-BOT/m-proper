@@ -21,14 +21,14 @@
 
 ## 4. Occurrence lifecycle (red → green)
 
-- [ ] 4.1 Write the occurrence scenario steps (per-period amount edit, paid expected vs actual, skip, ledger link, regenerate preserving history, delete history, envelope and 400/404/409) — red
-- [ ] 4.2 Implement the occurrence PATCH (expected amount, status transitions, paid amount/date, ledger link) with validation and the owner predicate (a foreign occurrence is 404) — green
-- [ ] 4.3 Verify the occurrence scenarios pass; commit
+- [x] 4.1 Write the occurrence scenario steps (per-period amount edit, paid expected vs actual, skip, ledger link, regenerate preserving history, delete history, envelope and 400/404/409) — red
+- [x] 4.2 Implement the occurrence PATCH (expected amount, status transitions, paid amount/date, ledger link) with validation and the owner predicate (a foreign occurrence is 404) — green
+- [x] 4.3 Verify the occurrence scenarios pass; commit
 
 ## 5. Web data layer
 
-- [ ] 5.1 Add the reminder domain types to `web/src/lib/domain.ts`, the client methods to `web/src/lib/api-client.ts`, and the React Query hooks (labels, reminders, occurrences) with the envelope and unreachable handling
-- [ ] 5.2 Run `pnpm --filter web build` and `tsc --noEmit`; commit
+- [x] 5.1 Add the reminder domain types to `web/src/lib/domain.ts`, the client methods to `web/src/lib/api-client.ts`, and the React Query hooks (labels, reminders, occurrences) with the envelope and unreachable handling
+- [x] 5.2 Run `pnpm --filter web build` and `tsc --noEmit`; commit
 
 ## 6. Settings surface (red → green)
 

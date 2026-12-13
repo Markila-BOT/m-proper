@@ -26,6 +26,7 @@ import { Route as ApiPaymentRemindersRouteImport } from './routes/api/payment-re
 import { Route as ApiPropertiesRouteImport } from './routes/api/properties'
 import { Route as ApiTransactionsRouteImport } from './routes/api/transactions'
 import { Route as ApiPaymentLabelsIdRouteImport } from './routes/api/payment-labels.$id'
+import { Route as ApiPaymentOccurrencesIdRouteImport } from './routes/api/payment-occurrences.$id'
 import { Route as ApiPaymentRemindersIdRouteImport } from './routes/api/payment-reminders.$id'
 import { Route as ApiPropertiesIdRouteImport } from './routes/api/properties.$id'
 import { Route as ApiTransactionsIdRouteImport } from './routes/api/transactions.$id'
@@ -115,6 +116,11 @@ const ApiPaymentLabelsIdRoute = ApiPaymentLabelsIdRouteImport.update({
   path: '/$id',
   getParentRoute: () => ApiPaymentLabelsRoute,
 } as any)
+const ApiPaymentOccurrencesIdRoute = ApiPaymentOccurrencesIdRouteImport.update({
+  id: '/api/payment-occurrences/$id',
+  path: '/api/payment-occurrences/$id',
+  getParentRoute: () => rootRouteImport,
+} as any)
 const ApiPaymentRemindersIdRoute = ApiPaymentRemindersIdRouteImport.update({
   id: '/$id',
   path: '/$id',
@@ -148,6 +154,7 @@ export interface FileRoutesByFullPath {
   '/api/properties': typeof ApiPropertiesRouteWithChildren
   '/api/transactions': typeof ApiTransactionsRouteWithChildren
   '/api/payment-labels/$id': typeof ApiPaymentLabelsIdRoute
+  '/api/payment-occurrences/$id': typeof ApiPaymentOccurrencesIdRoute
   '/api/payment-reminders/$id': typeof ApiPaymentRemindersIdRoute
   '/api/properties/$id': typeof ApiPropertiesIdRoute
   '/api/transactions/$id': typeof ApiTransactionsIdRoute
@@ -169,6 +176,7 @@ export interface FileRoutesByTo {
   '/api/transactions': typeof ApiTransactionsRouteWithChildren
   '/': typeof AuthenticatedIndexRoute
   '/api/payment-labels/$id': typeof ApiPaymentLabelsIdRoute
+  '/api/payment-occurrences/$id': typeof ApiPaymentOccurrencesIdRoute
   '/api/payment-reminders/$id': typeof ApiPaymentRemindersIdRoute
   '/api/properties/$id': typeof ApiPropertiesIdRoute
   '/api/transactions/$id': typeof ApiTransactionsIdRoute
@@ -192,6 +200,7 @@ export interface FileRoutesById {
   '/api/transactions': typeof ApiTransactionsRouteWithChildren
   '/_authenticated/': typeof AuthenticatedIndexRoute
   '/api/payment-labels/$id': typeof ApiPaymentLabelsIdRoute
+  '/api/payment-occurrences/$id': typeof ApiPaymentOccurrencesIdRoute
   '/api/payment-reminders/$id': typeof ApiPaymentRemindersIdRoute
   '/api/properties/$id': typeof ApiPropertiesIdRoute
   '/api/transactions/$id': typeof ApiTransactionsIdRoute
@@ -215,6 +224,7 @@ export interface FileRouteTypes {
     | '/api/properties'
     | '/api/transactions'
     | '/api/payment-labels/$id'
+    | '/api/payment-occurrences/$id'
     | '/api/payment-reminders/$id'
     | '/api/properties/$id'
     | '/api/transactions/$id'
@@ -236,6 +246,7 @@ export interface FileRouteTypes {
     | '/api/transactions'
     | '/'
     | '/api/payment-labels/$id'
+    | '/api/payment-occurrences/$id'
     | '/api/payment-reminders/$id'
     | '/api/properties/$id'
     | '/api/transactions/$id'
@@ -258,6 +269,7 @@ export interface FileRouteTypes {
     | '/api/transactions'
     | '/_authenticated/'
     | '/api/payment-labels/$id'
+    | '/api/payment-occurrences/$id'
     | '/api/payment-reminders/$id'
     | '/api/properties/$id'
     | '/api/transactions/$id'
@@ -275,6 +287,7 @@ export interface RootRouteChildren {
   ApiPaymentRemindersRoute: typeof ApiPaymentRemindersRouteWithChildren
   ApiPropertiesRoute: typeof ApiPropertiesRouteWithChildren
   ApiTransactionsRoute: typeof ApiTransactionsRouteWithChildren
+  ApiPaymentOccurrencesIdRoute: typeof ApiPaymentOccurrencesIdRoute
 }
 
 declare module '@tanstack/react-router' {
@@ -398,6 +411,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof ApiPaymentLabelsIdRouteImport
       parentRoute: typeof ApiPaymentLabelsRoute
     }
+    '/api/payment-occurrences/$id': {
+      id: '/api/payment-occurrences/$id'
+      path: '/api/payment-occurrences/$id'
+      fullPath: '/api/payment-occurrences/$id'
+      preLoaderRoute: typeof ApiPaymentOccurrencesIdRouteImport
+      parentRoute: typeof rootRouteImport
+    }
     '/api/payment-reminders/$id': {
       id: '/api/payment-reminders/$id'
       path: '/$id'
@@ -500,6 +520,7 @@ const rootRouteChildren: RootRouteChildren = {
   ApiPaymentRemindersRoute: ApiPaymentRemindersRouteWithChildren,
   ApiPropertiesRoute: ApiPropertiesRouteWithChildren,
   ApiTransactionsRoute: ApiTransactionsRouteWithChildren,
+  ApiPaymentOccurrencesIdRoute: ApiPaymentOccurrencesIdRoute,
 }
 export const routeTree = rootRouteImport
   ._addFileChildren(rootRouteChildren)
