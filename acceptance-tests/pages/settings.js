@@ -34,11 +34,18 @@ function settingsUrl() {
 // wait names exactly what is absent instead of an opaque navigation error.
 async function open(page) {
   await page.goto(settingsUrl(), { waitUntil: 'networkidle' });
+  return expectSurface(page);
+}
+
+// The same two headings without navigating: the header control's own proof
+// that following it reached the Settings surface.
+async function expectSurface(page) {
   await page
     .locator('main')
     .getByRole('heading', { level: 1, name: 'Settings', exact: true })
     .waitFor({ state: 'visible', timeout: WAIT_MS });
   await paymentLabelsHeading(page).waitFor({ state: 'visible', timeout: WAIT_MS });
+  return page.locator('main');
 }
 
 function paymentLabelsHeading(page) {
@@ -141,6 +148,7 @@ module.exports = {
   PATH,
   settingsUrl,
   open,
+  expectSurface,
   paymentLabelsHeading,
   labelList,
   labelRows,

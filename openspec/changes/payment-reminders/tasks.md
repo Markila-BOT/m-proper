@@ -35,21 +35,21 @@
 - [ ] 6.1 Write the Settings scenario steps (a label created on Settings is offered by the reminder form, delete-in-use refused with the holder named, unreachable state) — red
 - [x] 6.2 Implement `/settings` with the label manager (list, create, rename, map, delete) in the glass/paper world — green
 - [x] 6.3 Add the header gear linking to `/settings` with its accessible name — green
-- [ ] 6.4 Verify the Settings scenarios pass; commit
+- [x] 6.4 Verify the Settings scenarios pass; commit
 
 ## 7. Reminders surface (red → green)
 
 - [ ] 7.1 Write the Reminders scenario steps (the tab and route, mark-paid linked expense, overdue reading, missing-ledger reading, last-payment seed, delete warning) — red
-- [ ] 7.2 Implement `/reminders` with the reminder list and the create/edit form, including the label picklist and the last-payment seed — green
-- [ ] 7.3 Implement the occurrence history (expected/paid, statuses, overdue, missing-link reading) and the reminder delete confirmation — green
-- [ ] 7.4 Implement the mark-paid dialog and the handshake (API confirm, ledger entry created through the API, link PATCH, named partial-failure states with retry) — green
-- [ ] 7.5 Verify the Reminders scenarios pass; commit
+- [x] 7.2 Implement `/reminders` with the reminder list and the create/edit form, including the label picklist and the last-payment seed — green
+- [x] 7.3 Implement the occurrence history (expected/paid, statuses, overdue, missing-link reading) and the reminder delete confirmation — green
+- [x] 7.4 Implement the mark-paid dialog and the handshake (API confirm, ledger entry created through the API, link PATCH, named partial-failure states with retry) — green
+- [x] 7.5 Verify the Reminders scenarios pass; commit
 
 ## 8. Shell and property deletion (red → green)
 
-- [ ] 8.1 Add the Reminders section tab and write the shell-reachability scenario — red → green
-- [ ] 8.2 Add the property delete confirmation copy and the property-cascade scenario steps; verify the cascade and the copy — red → green
-- [ ] 8.3 Commit
+- [x] 8.1 Add the Reminders section tab and write the shell-reachability scenario — red → green
+- [x] 8.2 Add the property delete confirmation copy and the property-cascade scenario steps; verify the cascade and the copy — red → green
+- [x] 8.3 Commit
 
 ## 9. Completion
 

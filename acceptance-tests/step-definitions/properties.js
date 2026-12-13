@@ -632,19 +632,37 @@ Then('no property rows are returned', async function () {
 // The arrangement (one property with entries, another with its own entry,
 // and one with none) is the shared Given in step-definitions/web-app.js.
 
-// The property register's delete flow, then the API's own answer.
+// The property register's delete flow, then the API's own answer. The
+// payment-records cascade scenario deletes through the API: its Given opens no
+// screen, and what it asserts is the database cascade, which the API's answers
+// observe directly. The ledger scenario drives the register, whose confirmation
+// is the web-app delta's subject.
 When('the operator deletes the property', async function () {
+  if (this.paymentReminderProperty) {
+    assert.ok(
+      this.paymentReminderProperty.id,
+      'the Given must have arranged the property the scenario deletes'
+    );
+    this.propertyDeleteResponse = await this.deletePropertyById(this.paymentReminderProperty.id);
+    assertEnvelope(this.propertyDeleteResponse, { status: 200, success: true });
+    return;
+  }
   const page = requirePage(this);
   assert.ok(this.ledgerProperty && this.ledgerProperty.id, 'the Given must have arranged the property');
   await propertiesView.deleteProperty(page, this.ledgerProperty.name);
 });
 
 Then('the property is gone', async function () {
+  // The delete flow's shared subject: the ledger cascade scenario arranges
+  // `ledgerProperty`; the payment-records cascade scenario arranges
+  // `paymentReminderProperty`.
+  const property = this.paymentReminderProperty || this.ledgerProperty;
+  assert.ok(property && property.id, 'the Given must have arranged the property');
   const list = await this.fetchPropertiesListQuiet();
   const rows = list.body && Array.isArray(list.body.data) ? list.body.data : [];
   assert.ok(
-    !rows.some((row) => row.id === this.ledgerProperty.id),
-    `the deleted property ${this.ledgerProperty.id} must be gone from the register`
+    !rows.some((row) => row.id === property.id),
+    `the deleted property ${property.id} must be gone from the register`
   );
 });
 

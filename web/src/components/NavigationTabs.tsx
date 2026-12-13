@@ -7,17 +7,19 @@ import { Link } from '@tanstack/react-router'
 //
 // Reports is not a tab: it does not exist yet, so the nav does not point
 // at it. Its route stays reachable by direct URL as the honest placeholder
-// it is, unlinked until the page is built.
+// it is, unlinked until the page is built. Settings is the header's gear,
+// never a tab (payment-reminders, design decision 8).
 const tabs = [
   { to: '/overview', label: 'Overview' },
   { to: '/transactions', label: 'Transactions' },
   { to: '/properties', label: 'Properties' },
+  { to: '/reminders', label: 'Reminders' },
 ] as const
 
 export default function NavigationTabs() {
   return (
     <nav aria-label="Sections">
-      {/* Three short labels never need a scroll container: the row wraps
+      {/* Four short labels never need a scroll container: the row wraps
           instead, so the glass pane holds no scrolling subtree (the blur
           boundary is structural — decision 3). Wide viewports stay one line. */}
       <div className="flex flex-wrap gap-x-7 px-6 lg:px-9">

@@ -13,6 +13,9 @@ const TABS = {
   overview: 'Overview',
   transactions: 'Transactions',
   properties: 'Properties',
+  // payment-reminders adds the fourth section tab; Settings stays a header
+  // control (never a tab), so it is not in this map.
+  reminders: 'Reminders',
 };
 
 const WAIT_MS = 20_000;
@@ -49,6 +52,29 @@ async function waitForShell(page) {
 
 async function openTab(page, tab) {
   await page.getByRole('link', { name: TABS[tab], exact: true }).click();
+}
+
+// A section tab's link, found by its own label: the caller can read where it
+// points before following it (the shell's fourth tab is asserted that way).
+function sectionTabLink(page, tab) {
+  return page.getByRole('link', { name: TABS[tab], exact: true }).first();
+}
+
+// Follow a section tab, waiting for the link first so a missing tab fails
+// naming the tab rather than as an opaque click timeout.
+async function followTab(page, tab) {
+  const link = sectionTabLink(page, tab);
+  await link.waitFor({ state: 'visible', timeout: WAIT_MS });
+  await link.click();
+}
+
+// The header's Settings control: an icon link whose accessible name is
+// "Settings" (AppHeader.tsx), inside the header landmark.
+function settingsLink(page) {
+  return page
+    .locator('header')
+    .getByRole('link', { name: 'Settings', exact: true })
+    .first();
 }
 
 async function waitForSidebarProperties(page) {
@@ -156,6 +182,9 @@ module.exports = {
   reload,
   waitForShell,
   openTab,
+  sectionTabLink,
+  followTab,
+  settingsLink,
   waitForSidebarProperties,
   expectSidebarProperty,
   expectSidebarPropertyAbsent,
