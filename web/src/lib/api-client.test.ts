@@ -8,6 +8,9 @@ import {
   paymentOccurrencesApi,
   paymentRemindersApi,
   propertiesApi,
+  propertyAccountsApi,
+  propertyLesseesApi,
+  propertyUnitsApi,
   queryKeys,
   transactionsApi,
 } from './api-client.ts'
@@ -53,14 +56,51 @@ function success<T>(data: T, status = 200): Response {
   return json({ message: 'ok', success: true, data }, status)
 }
 
+const propertyUnit = {
+  id: 'unit-one',
+  propertyId: 'property-one',
+  name: 'Unit 1',
+  createdAt: '2026-11-26T00:00:00.000Z',
+  updatedAt: '2026-11-26T00:00:00.000Z',
+} as const
+
+const propertyAccount = {
+  id: 'account-one',
+  propertyId: 'property-one',
+  unitId: 'unit-one',
+  label: 'Water',
+  provider: 'Maynilad',
+  accountNumber: '68544368',
+  meterNumber: null,
+  notes: null,
+  createdAt: '2026-11-26T00:00:00.000Z',
+  updatedAt: '2026-11-26T00:00:00.000Z',
+} as const
+
 const property = {
   id: 'property-one',
   name: 'One',
   address: '1 Main St',
   type: 'residential',
-  units: 2,
+  units: [propertyUnit],
+  accounts: [propertyAccount],
   isActive: true,
   createdAt: '2026-11-26T00:00:00.000Z',
+} as const
+
+const propertyLessee = {
+  id: 'lessee-one',
+  propertyId: 'property-one',
+  unitId: 'unit-one',
+  fullName: 'Ada Reyes',
+  idType: 'Passport',
+  idNumber: 'P1234567A',
+  contactNumber: '+63 917 555 0100',
+  previousAddress: '12 Old Road',
+  leaseStart: '2026-01-01',
+  leaseEnd: null,
+  createdAt: '2026-11-26T00:00:00.000Z',
+  updatedAt: '2026-11-26T00:00:00.000Z',
 } as const
 
 test("requests the properties list on the app's own origin", async (t) => {
@@ -94,6 +134,150 @@ test('creates a property through the same-origin collection route', async (t) =>
 
   assert.equal(calls[0]?.url, '/api/properties')
   assert.equal(calls[0]?.init?.method, 'POST')
+})
+
+test('updates a property through the same-origin item route', async (t) => {
+  const calls = stubFetch(t, () => success(property))
+  const changes = { name: 'Updated', isActive: false }
+
+  const updated = await propertiesApi.update('property-one', changes)
+
+  assert.equal(calls[0]?.url, '/api/properties/property-one')
+  assert.equal(calls[0]?.init?.method, 'PATCH')
+  assert.deepEqual(JSON.parse(String(calls[0]?.init?.body)), changes)
+  assert.deepEqual(updated, property)
+})
+
+test('creates, updates, and removes a property unit', async (t) => {
+  const calls = stubFetch(t, () =>
+    success({ ...propertyUnit, name: 'Ground Floor' }, 201),
+  )
+
+  const created = await propertyUnitsApi.create({
+    propertyId: 'property-one',
+    name: 'Ground Floor',
+  })
+  await propertyUnitsApi.update('unit-one', { name: 'Ground Floor' })
+  await propertyUnitsApi.remove('unit-one')
+
+  assert.deepEqual(created, { ...propertyUnit, name: 'Ground Floor' })
+  assert.equal(calls[0]?.url, '/api/property-units')
+  assert.equal(calls[0]?.init?.method, 'POST')
+  assert.deepEqual(JSON.parse(String(calls[0]?.init?.body)), {
+    propertyId: 'property-one',
+    name: 'Ground Floor',
+  })
+  assert.equal(calls[1]?.url, '/api/property-units/unit-one')
+  assert.equal(calls[1]?.init?.method, 'PATCH')
+  assert.deepEqual(JSON.parse(String(calls[1]?.init?.body)), {
+    name: 'Ground Floor',
+  })
+  assert.equal(calls[2]?.url, '/api/property-units/unit-one')
+  assert.equal(calls[2]?.init?.method, 'DELETE')
+})
+
+test('creates, updates, and removes a property account', async (t) => {
+  const calls = stubFetch(t, () => success(propertyAccount, 201))
+  const input = {
+    propertyId: 'property-one',
+    unitId: 'unit-one',
+    label: 'Water',
+    provider: 'Maynilad',
+  }
+
+  const created = await propertyAccountsApi.create(input)
+  await propertyAccountsApi.update('account-one', {
+    label: 'Fiber',
+    unitId: null,
+  })
+  await propertyAccountsApi.remove('account-one')
+
+  assert.deepEqual(created, propertyAccount)
+  assert.equal(calls[0]?.url, '/api/property-accounts')
+  assert.equal(calls[0]?.init?.method, 'POST')
+  assert.deepEqual(JSON.parse(String(calls[0]?.init?.body)), input)
+  assert.equal(calls[1]?.url, '/api/property-accounts/account-one')
+  assert.equal(calls[1]?.init?.method, 'PATCH')
+  assert.deepEqual(JSON.parse(String(calls[1]?.init?.body)), {
+    label: 'Fiber',
+    unitId: null,
+  })
+  assert.equal(calls[2]?.url, '/api/property-accounts/account-one')
+  assert.equal(calls[2]?.init?.method, 'DELETE')
+})
+
+test('lists, creates, updates, and removes a property lessee', async (t) => {
+  const calls = stubFetch(t, () => success(propertyLessee, 201))
+  const input = {
+    propertyId: 'property-one',
+    unitId: 'unit-one',
+    fullName: 'Ada Reyes',
+    idType: 'Passport',
+    idNumber: 'P1234567A',
+    contactNumber: '+63 917 555 0100',
+    previousAddress: '12 Old Road',
+    leaseStart: '2026-01-01',
+  }
+
+  const listed = await propertyLesseesApi.getAll()
+  const created = await propertyLesseesApi.create(input)
+  await propertyLesseesApi.update('lessee-one', {
+    contactNumber: null,
+    leaseEnd: '2026-12-31',
+  })
+  await propertyLesseesApi.remove('lessee-one')
+
+  assert.deepEqual(listed, propertyLessee)
+  assert.deepEqual(created, propertyLessee)
+  assert.equal(calls[0]?.url, '/api/property-lessees')
+  assert.equal(calls[0]?.init?.credentials, 'same-origin')
+  assert.equal(calls[1]?.url, '/api/property-lessees')
+  assert.equal(calls[1]?.init?.method, 'POST')
+  assert.deepEqual(JSON.parse(String(calls[1]?.init?.body)), input)
+  assert.equal(calls[2]?.url, '/api/property-lessees/lessee-one')
+  assert.equal(calls[2]?.init?.method, 'PATCH')
+  assert.deepEqual(JSON.parse(String(calls[2]?.init?.body)), {
+    contactNumber: null,
+    leaseEnd: '2026-12-31',
+  })
+  assert.equal(calls[3]?.url, '/api/property-lessees/lessee-one')
+  assert.equal(calls[3]?.init?.method, 'DELETE')
+})
+
+test('rejects a property lessee call with the envelope message', async (t) => {
+  stubFetch(t, () =>
+    json(
+      {
+        message: 'Property lessee lessee-one not found',
+        success: false,
+      },
+      404,
+    ),
+  )
+
+  await assert.rejects(propertyLesseesApi.remove('lessee-one'), {
+    message: 'Property lessee lessee-one not found',
+  })
+})
+
+test('rejects a property unit or account call with the envelope message', async (t) => {
+  stubFetch(t, () =>
+    json(
+      {
+        message: 'Unit names must be unique within a property',
+        success: false,
+      },
+      400,
+    ),
+  )
+
+  await assert.rejects(
+    propertyUnitsApi.update('unit-one', { name: 'Unit 2' }),
+    { message: 'Unit names must be unique within a property' },
+  )
+  await assert.rejects(propertyAccountsApi.remove('account-one'), {
+    message: 'Unit names must be unique within a property',
+  })
 })
 
 test('deletes a property through the same-origin item route', async (t) => {
@@ -324,6 +508,23 @@ test('does not treat an error without a status as already gone', () => {
 // invalidate the same key so every mounted ledger refetches.
 test('keys the ledger list under the transactions list keys', () => {
   assert.deepEqual(queryKeys.transactions.lists(), ['transactions', 'list'])
+})
+
+test('keys the property lessees under their own root', () => {
+  assert.deepEqual(queryKeys.propertyLessees.all, ['property-lessees'])
+  assert.deepEqual(queryKeys.propertyLessees.lists(), [
+    'property-lessees',
+    'list',
+  ])
+  assert.deepEqual(queryKeys.propertyLessees.list(), [
+    'property-lessees',
+    'list',
+  ])
+  assert.deepEqual(queryKeys.propertyLessees.detail('lessee-one'), [
+    'property-lessees',
+    'detail',
+    'lessee-one',
+  ])
 })
 
 // The reminders client shares the same envelope, the same origin, and the same

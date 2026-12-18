@@ -16,6 +16,7 @@ import { Route as ResetRouteImport } from './routes/reset'
 import { Route as SignInRouteImport } from './routes/sign-in'
 import { Route as SignUpRouteImport } from './routes/sign-up'
 import { Route as AuthenticatedIndexRouteImport } from './routes/_authenticated.index'
+import { Route as AuthenticatedContractsRouteImport } from './routes/_authenticated.contracts'
 import { Route as AuthenticatedOverviewRouteImport } from './routes/_authenticated.overview'
 import { Route as AuthenticatedPropertiesRouteImport } from './routes/_authenticated.properties'
 import { Route as AuthenticatedRemindersRouteImport } from './routes/_authenticated.reminders'
@@ -26,11 +27,17 @@ import { Route as ApiHealthRouteImport } from './routes/api/health'
 import { Route as ApiPaymentLabelsRouteImport } from './routes/api/payment-labels'
 import { Route as ApiPaymentRemindersRouteImport } from './routes/api/payment-reminders'
 import { Route as ApiPropertiesRouteImport } from './routes/api/properties'
+import { Route as ApiPropertyAccountsRouteImport } from './routes/api/property-accounts'
+import { Route as ApiPropertyLesseesRouteImport } from './routes/api/property-lessees'
+import { Route as ApiPropertyUnitsRouteImport } from './routes/api/property-units'
 import { Route as ApiTransactionsRouteImport } from './routes/api/transactions'
 import { Route as ApiPaymentLabelsIdRouteImport } from './routes/api/payment-labels.$id'
 import { Route as ApiPaymentOccurrencesIdRouteImport } from './routes/api/payment-occurrences.$id'
 import { Route as ApiPaymentRemindersIdRouteImport } from './routes/api/payment-reminders.$id'
 import { Route as ApiPropertiesIdRouteImport } from './routes/api/properties.$id'
+import { Route as ApiPropertyAccountsIdRouteImport } from './routes/api/property-accounts.$id'
+import { Route as ApiPropertyLesseesIdRouteImport } from './routes/api/property-lessees.$id'
+import { Route as ApiPropertyUnitsIdRouteImport } from './routes/api/property-units.$id'
 import { Route as ApiTransactionsIdRouteImport } from './routes/api/transactions.$id'
 
 const AuthenticatedRoute = AuthenticatedRouteImport.update({
@@ -65,6 +72,11 @@ const SignUpRoute = SignUpRouteImport.update({
 const AuthenticatedIndexRoute = AuthenticatedIndexRouteImport.update({
   id: '/',
   path: '/',
+  getParentRoute: () => AuthenticatedRoute,
+} as any)
+const AuthenticatedContractsRoute = AuthenticatedContractsRouteImport.update({
+  id: '/contracts',
+  path: '/contracts',
   getParentRoute: () => AuthenticatedRoute,
 } as any)
 const AuthenticatedOverviewRoute = AuthenticatedOverviewRouteImport.update({
@@ -118,6 +130,21 @@ const ApiPropertiesRoute = ApiPropertiesRouteImport.update({
   path: '/api/properties',
   getParentRoute: () => rootRouteImport,
 } as any)
+const ApiPropertyAccountsRoute = ApiPropertyAccountsRouteImport.update({
+  id: '/api/property-accounts',
+  path: '/api/property-accounts',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const ApiPropertyLesseesRoute = ApiPropertyLesseesRouteImport.update({
+  id: '/api/property-lessees',
+  path: '/api/property-lessees',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const ApiPropertyUnitsRoute = ApiPropertyUnitsRouteImport.update({
+  id: '/api/property-units',
+  path: '/api/property-units',
+  getParentRoute: () => rootRouteImport,
+} as any)
 const ApiTransactionsRoute = ApiTransactionsRouteImport.update({
   id: '/api/transactions',
   path: '/api/transactions',
@@ -143,6 +170,21 @@ const ApiPropertiesIdRoute = ApiPropertiesIdRouteImport.update({
   path: '/$id',
   getParentRoute: () => ApiPropertiesRoute,
 } as any)
+const ApiPropertyAccountsIdRoute = ApiPropertyAccountsIdRouteImport.update({
+  id: '/$id',
+  path: '/$id',
+  getParentRoute: () => ApiPropertyAccountsRoute,
+} as any)
+const ApiPropertyLesseesIdRoute = ApiPropertyLesseesIdRouteImport.update({
+  id: '/$id',
+  path: '/$id',
+  getParentRoute: () => ApiPropertyLesseesRoute,
+} as any)
+const ApiPropertyUnitsIdRoute = ApiPropertyUnitsIdRouteImport.update({
+  id: '/$id',
+  path: '/$id',
+  getParentRoute: () => ApiPropertyUnitsRoute,
+} as any)
 const ApiTransactionsIdRoute = ApiTransactionsIdRouteImport.update({
   id: '/$id',
   path: '/$id',
@@ -156,6 +198,7 @@ export interface FileRoutesByFullPath {
   '/reset': typeof ResetRoute
   '/sign-in': typeof SignInRoute
   '/sign-up': typeof SignUpRoute
+  '/contracts': typeof AuthenticatedContractsRoute
   '/overview': typeof AuthenticatedOverviewRoute
   '/properties': typeof AuthenticatedPropertiesRoute
   '/reminders': typeof AuthenticatedRemindersRoute
@@ -166,11 +209,17 @@ export interface FileRoutesByFullPath {
   '/api/payment-labels': typeof ApiPaymentLabelsRouteWithChildren
   '/api/payment-reminders': typeof ApiPaymentRemindersRouteWithChildren
   '/api/properties': typeof ApiPropertiesRouteWithChildren
+  '/api/property-accounts': typeof ApiPropertyAccountsRouteWithChildren
+  '/api/property-lessees': typeof ApiPropertyLesseesRouteWithChildren
+  '/api/property-units': typeof ApiPropertyUnitsRouteWithChildren
   '/api/transactions': typeof ApiTransactionsRouteWithChildren
   '/api/payment-labels/$id': typeof ApiPaymentLabelsIdRoute
   '/api/payment-occurrences/$id': typeof ApiPaymentOccurrencesIdRoute
   '/api/payment-reminders/$id': typeof ApiPaymentRemindersIdRoute
   '/api/properties/$id': typeof ApiPropertiesIdRoute
+  '/api/property-accounts/$id': typeof ApiPropertyAccountsIdRoute
+  '/api/property-lessees/$id': typeof ApiPropertyLesseesIdRoute
+  '/api/property-units/$id': typeof ApiPropertyUnitsIdRoute
   '/api/transactions/$id': typeof ApiTransactionsIdRoute
 }
 export interface FileRoutesByTo {
@@ -179,6 +228,7 @@ export interface FileRoutesByTo {
   '/reset': typeof ResetRoute
   '/sign-in': typeof SignInRoute
   '/sign-up': typeof SignUpRoute
+  '/contracts': typeof AuthenticatedContractsRoute
   '/overview': typeof AuthenticatedOverviewRoute
   '/properties': typeof AuthenticatedPropertiesRoute
   '/reminders': typeof AuthenticatedRemindersRoute
@@ -189,12 +239,18 @@ export interface FileRoutesByTo {
   '/api/payment-labels': typeof ApiPaymentLabelsRouteWithChildren
   '/api/payment-reminders': typeof ApiPaymentRemindersRouteWithChildren
   '/api/properties': typeof ApiPropertiesRouteWithChildren
+  '/api/property-accounts': typeof ApiPropertyAccountsRouteWithChildren
+  '/api/property-lessees': typeof ApiPropertyLesseesRouteWithChildren
+  '/api/property-units': typeof ApiPropertyUnitsRouteWithChildren
   '/api/transactions': typeof ApiTransactionsRouteWithChildren
   '/': typeof AuthenticatedIndexRoute
   '/api/payment-labels/$id': typeof ApiPaymentLabelsIdRoute
   '/api/payment-occurrences/$id': typeof ApiPaymentOccurrencesIdRoute
   '/api/payment-reminders/$id': typeof ApiPaymentRemindersIdRoute
   '/api/properties/$id': typeof ApiPropertiesIdRoute
+  '/api/property-accounts/$id': typeof ApiPropertyAccountsIdRoute
+  '/api/property-lessees/$id': typeof ApiPropertyLesseesIdRoute
+  '/api/property-units/$id': typeof ApiPropertyUnitsIdRoute
   '/api/transactions/$id': typeof ApiTransactionsIdRoute
 }
 export interface FileRoutesById {
@@ -205,6 +261,7 @@ export interface FileRoutesById {
   '/reset': typeof ResetRoute
   '/sign-in': typeof SignInRoute
   '/sign-up': typeof SignUpRoute
+  '/_authenticated/contracts': typeof AuthenticatedContractsRoute
   '/_authenticated/overview': typeof AuthenticatedOverviewRoute
   '/_authenticated/properties': typeof AuthenticatedPropertiesRoute
   '/_authenticated/reminders': typeof AuthenticatedRemindersRoute
@@ -215,12 +272,18 @@ export interface FileRoutesById {
   '/api/payment-labels': typeof ApiPaymentLabelsRouteWithChildren
   '/api/payment-reminders': typeof ApiPaymentRemindersRouteWithChildren
   '/api/properties': typeof ApiPropertiesRouteWithChildren
+  '/api/property-accounts': typeof ApiPropertyAccountsRouteWithChildren
+  '/api/property-lessees': typeof ApiPropertyLesseesRouteWithChildren
+  '/api/property-units': typeof ApiPropertyUnitsRouteWithChildren
   '/api/transactions': typeof ApiTransactionsRouteWithChildren
   '/_authenticated/': typeof AuthenticatedIndexRoute
   '/api/payment-labels/$id': typeof ApiPaymentLabelsIdRoute
   '/api/payment-occurrences/$id': typeof ApiPaymentOccurrencesIdRoute
   '/api/payment-reminders/$id': typeof ApiPaymentRemindersIdRoute
   '/api/properties/$id': typeof ApiPropertiesIdRoute
+  '/api/property-accounts/$id': typeof ApiPropertyAccountsIdRoute
+  '/api/property-lessees/$id': typeof ApiPropertyLesseesIdRoute
+  '/api/property-units/$id': typeof ApiPropertyUnitsIdRoute
   '/api/transactions/$id': typeof ApiTransactionsIdRoute
 }
 export interface FileRouteTypes {
@@ -232,6 +295,7 @@ export interface FileRouteTypes {
     | '/reset'
     | '/sign-in'
     | '/sign-up'
+    | '/contracts'
     | '/overview'
     | '/properties'
     | '/reminders'
@@ -242,11 +306,17 @@ export interface FileRouteTypes {
     | '/api/payment-labels'
     | '/api/payment-reminders'
     | '/api/properties'
+    | '/api/property-accounts'
+    | '/api/property-lessees'
+    | '/api/property-units'
     | '/api/transactions'
     | '/api/payment-labels/$id'
     | '/api/payment-occurrences/$id'
     | '/api/payment-reminders/$id'
     | '/api/properties/$id'
+    | '/api/property-accounts/$id'
+    | '/api/property-lessees/$id'
+    | '/api/property-units/$id'
     | '/api/transactions/$id'
   fileRoutesByTo: FileRoutesByTo
   to:
@@ -255,6 +325,7 @@ export interface FileRouteTypes {
     | '/reset'
     | '/sign-in'
     | '/sign-up'
+    | '/contracts'
     | '/overview'
     | '/properties'
     | '/reminders'
@@ -265,12 +336,18 @@ export interface FileRouteTypes {
     | '/api/payment-labels'
     | '/api/payment-reminders'
     | '/api/properties'
+    | '/api/property-accounts'
+    | '/api/property-lessees'
+    | '/api/property-units'
     | '/api/transactions'
     | '/'
     | '/api/payment-labels/$id'
     | '/api/payment-occurrences/$id'
     | '/api/payment-reminders/$id'
     | '/api/properties/$id'
+    | '/api/property-accounts/$id'
+    | '/api/property-lessees/$id'
+    | '/api/property-units/$id'
     | '/api/transactions/$id'
   id:
     | '__root__'
@@ -280,6 +357,7 @@ export interface FileRouteTypes {
     | '/reset'
     | '/sign-in'
     | '/sign-up'
+    | '/_authenticated/contracts'
     | '/_authenticated/overview'
     | '/_authenticated/properties'
     | '/_authenticated/reminders'
@@ -290,12 +368,18 @@ export interface FileRouteTypes {
     | '/api/payment-labels'
     | '/api/payment-reminders'
     | '/api/properties'
+    | '/api/property-accounts'
+    | '/api/property-lessees'
+    | '/api/property-units'
     | '/api/transactions'
     | '/_authenticated/'
     | '/api/payment-labels/$id'
     | '/api/payment-occurrences/$id'
     | '/api/payment-reminders/$id'
     | '/api/properties/$id'
+    | '/api/property-accounts/$id'
+    | '/api/property-lessees/$id'
+    | '/api/property-units/$id'
     | '/api/transactions/$id'
   fileRoutesById: FileRoutesById
 }
@@ -310,6 +394,9 @@ export interface RootRouteChildren {
   ApiPaymentLabelsRoute: typeof ApiPaymentLabelsRouteWithChildren
   ApiPaymentRemindersRoute: typeof ApiPaymentRemindersRouteWithChildren
   ApiPropertiesRoute: typeof ApiPropertiesRouteWithChildren
+  ApiPropertyAccountsRoute: typeof ApiPropertyAccountsRouteWithChildren
+  ApiPropertyLesseesRoute: typeof ApiPropertyLesseesRouteWithChildren
+  ApiPropertyUnitsRoute: typeof ApiPropertyUnitsRouteWithChildren
   ApiTransactionsRoute: typeof ApiTransactionsRouteWithChildren
   ApiPaymentOccurrencesIdRoute: typeof ApiPaymentOccurrencesIdRoute
 }
@@ -363,6 +450,13 @@ declare module '@tanstack/react-router' {
       path: '/'
       fullPath: '/'
       preLoaderRoute: typeof AuthenticatedIndexRouteImport
+      parentRoute: typeof AuthenticatedRoute
+    }
+    '/_authenticated/contracts': {
+      id: '/_authenticated/contracts'
+      path: '/contracts'
+      fullPath: '/contracts'
+      preLoaderRoute: typeof AuthenticatedContractsRouteImport
       parentRoute: typeof AuthenticatedRoute
     }
     '/_authenticated/overview': {
@@ -435,6 +529,27 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof ApiPropertiesRouteImport
       parentRoute: typeof rootRouteImport
     }
+    '/api/property-accounts': {
+      id: '/api/property-accounts'
+      path: '/api/property-accounts'
+      fullPath: '/api/property-accounts'
+      preLoaderRoute: typeof ApiPropertyAccountsRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/api/property-lessees': {
+      id: '/api/property-lessees'
+      path: '/api/property-lessees'
+      fullPath: '/api/property-lessees'
+      preLoaderRoute: typeof ApiPropertyLesseesRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/api/property-units': {
+      id: '/api/property-units'
+      path: '/api/property-units'
+      fullPath: '/api/property-units'
+      preLoaderRoute: typeof ApiPropertyUnitsRouteImport
+      parentRoute: typeof rootRouteImport
+    }
     '/api/transactions': {
       id: '/api/transactions'
       path: '/api/transactions'
@@ -470,6 +585,27 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof ApiPropertiesIdRouteImport
       parentRoute: typeof ApiPropertiesRoute
     }
+    '/api/property-accounts/$id': {
+      id: '/api/property-accounts/$id'
+      path: '/$id'
+      fullPath: '/api/property-accounts/$id'
+      preLoaderRoute: typeof ApiPropertyAccountsIdRouteImport
+      parentRoute: typeof ApiPropertyAccountsRoute
+    }
+    '/api/property-lessees/$id': {
+      id: '/api/property-lessees/$id'
+      path: '/$id'
+      fullPath: '/api/property-lessees/$id'
+      preLoaderRoute: typeof ApiPropertyLesseesIdRouteImport
+      parentRoute: typeof ApiPropertyLesseesRoute
+    }
+    '/api/property-units/$id': {
+      id: '/api/property-units/$id'
+      path: '/$id'
+      fullPath: '/api/property-units/$id'
+      preLoaderRoute: typeof ApiPropertyUnitsIdRouteImport
+      parentRoute: typeof ApiPropertyUnitsRoute
+    }
     '/api/transactions/$id': {
       id: '/api/transactions/$id'
       path: '/$id'
@@ -481,6 +617,7 @@ declare module '@tanstack/react-router' {
 }
 
 interface AuthenticatedRouteChildren {
+  AuthenticatedContractsRoute: typeof AuthenticatedContractsRoute
   AuthenticatedOverviewRoute: typeof AuthenticatedOverviewRoute
   AuthenticatedPropertiesRoute: typeof AuthenticatedPropertiesRoute
   AuthenticatedRemindersRoute: typeof AuthenticatedRemindersRoute
@@ -491,6 +628,7 @@ interface AuthenticatedRouteChildren {
 }
 
 const AuthenticatedRouteChildren: AuthenticatedRouteChildren = {
+  AuthenticatedContractsRoute: AuthenticatedContractsRoute,
   AuthenticatedOverviewRoute: AuthenticatedOverviewRoute,
   AuthenticatedPropertiesRoute: AuthenticatedPropertiesRoute,
   AuthenticatedRemindersRoute: AuthenticatedRemindersRoute,
@@ -538,6 +676,39 @@ const ApiPropertiesRouteWithChildren = ApiPropertiesRoute._addFileChildren(
   ApiPropertiesRouteChildren,
 )
 
+interface ApiPropertyAccountsRouteChildren {
+  ApiPropertyAccountsIdRoute: typeof ApiPropertyAccountsIdRoute
+}
+
+const ApiPropertyAccountsRouteChildren: ApiPropertyAccountsRouteChildren = {
+  ApiPropertyAccountsIdRoute: ApiPropertyAccountsIdRoute,
+}
+
+const ApiPropertyAccountsRouteWithChildren =
+  ApiPropertyAccountsRoute._addFileChildren(ApiPropertyAccountsRouteChildren)
+
+interface ApiPropertyLesseesRouteChildren {
+  ApiPropertyLesseesIdRoute: typeof ApiPropertyLesseesIdRoute
+}
+
+const ApiPropertyLesseesRouteChildren: ApiPropertyLesseesRouteChildren = {
+  ApiPropertyLesseesIdRoute: ApiPropertyLesseesIdRoute,
+}
+
+const ApiPropertyLesseesRouteWithChildren =
+  ApiPropertyLesseesRoute._addFileChildren(ApiPropertyLesseesRouteChildren)
+
+interface ApiPropertyUnitsRouteChildren {
+  ApiPropertyUnitsIdRoute: typeof ApiPropertyUnitsIdRoute
+}
+
+const ApiPropertyUnitsRouteChildren: ApiPropertyUnitsRouteChildren = {
+  ApiPropertyUnitsIdRoute: ApiPropertyUnitsIdRoute,
+}
+
+const ApiPropertyUnitsRouteWithChildren =
+  ApiPropertyUnitsRoute._addFileChildren(ApiPropertyUnitsRouteChildren)
+
 interface ApiTransactionsRouteChildren {
   ApiTransactionsIdRoute: typeof ApiTransactionsIdRoute
 }
@@ -561,6 +732,9 @@ const rootRouteChildren: RootRouteChildren = {
   ApiPaymentLabelsRoute: ApiPaymentLabelsRouteWithChildren,
   ApiPaymentRemindersRoute: ApiPaymentRemindersRouteWithChildren,
   ApiPropertiesRoute: ApiPropertiesRouteWithChildren,
+  ApiPropertyAccountsRoute: ApiPropertyAccountsRouteWithChildren,
+  ApiPropertyLesseesRoute: ApiPropertyLesseesRouteWithChildren,
+  ApiPropertyUnitsRoute: ApiPropertyUnitsRouteWithChildren,
   ApiTransactionsRoute: ApiTransactionsRouteWithChildren,
   ApiPaymentOccurrencesIdRoute: ApiPaymentOccurrencesIdRoute,
 }

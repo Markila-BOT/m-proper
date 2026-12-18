@@ -9,7 +9,9 @@
  * answer the same envelope for the same boundary condition.
  */
 import { fail, jsonResponse } from './envelope.ts'
-import { databaseFailure } from './errors.ts'
+import { databaseFailure, sqlStateOf } from './errors.ts'
+
+export { sqlStateOf }
 import { parsePropertyId } from './properties.ts'
 import {
   AUTH_UNAVAILABLE_MESSAGE,
@@ -89,15 +91,4 @@ export function paymentFailureResponse(error: unknown): Response {
  */
 export function parsePaymentId(value: string): string | null {
   return parsePropertyId(value)
-}
-
-/** The SQLSTATE a thrown Postgres error carries, when it carries one. */
-export function sqlStateOf(error: unknown): string | null {
-  if (typeof error === 'object' && error !== null && 'code' in error) {
-    const code = (error as { code?: unknown }).code
-
-    return typeof code === 'string' ? code : null
-  }
-
-  return null
 }

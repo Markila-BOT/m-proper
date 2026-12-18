@@ -10,14 +10,22 @@ const assert = require('node:assert/strict');
 const { randomUUID } = require('node:crypto');
 const { Given, When, Then } = require('@cucumber/cucumber');
 
-const { assertEnvelope, assertPropertyRow } = require('../support/api-shapes');
+const {
+  assertEnvelope,
+  assertPropertyRow,
+  assertPropertyLesseeRow,
+} = require('../support/api-shapes');
 const { assertReminderCreateRefused } = require('../support/payment-fixtures');
 const { state } = require('../support/harness');
 const api = require('../support/api-client');
 const authState = require('../support/auth-state');
 const authTokens = require('../support/auth-tokens');
 const identities = require('../support/identities');
-const { queryPropertiesDirectly } = require('../support/data-api-probe');
+const {
+  queryPropertiesDirectly,
+  queryPropertyUnitsDirectly,
+  queryPropertyAccountsDirectly,
+} = require('../support/data-api-probe');
 const { requirePage } = require('../pages/browser');
 const propertiesView = require('../pages/properties-view');
 
@@ -107,7 +115,7 @@ async function postNegativeUnits(world) {
 }
 
 Given('a client posts a valid property payload', async function () {
-  this.validPayload = this.probePayload({ units: 1 });
+  this.validPayload = this.probePayload({ units: [{ name: 'Unit 1' }] });
   await this.postProperty(this.validPayload);
 });
 
@@ -123,7 +131,13 @@ Then('the system persists the property', async function () {
   assert.strictEqual(row.name, this.validPayload.name, 'persisted name must round-trip');
   assert.strictEqual(row.address, this.validPayload.address, 'persisted address must round-trip');
   assert.strictEqual(row.type, this.validPayload.type, 'persisted type must round-trip');
-  assert.strictEqual(row.units, this.validPayload.units, 'persisted units must round-trip');
+  const submittedUnitNames = (this.validPayload.units || []).map((unit) => unit.name);
+  assert.deepStrictEqual(
+    row.units.map((unit) => unit.name),
+    submittedUnitNames,
+    'persisted units must round-trip'
+  );
+  assert.deepStrictEqual(row.accounts, [], 'an empty initial account list must round-trip as []');
 });
 
 Then('the response is HTTP 201 with success true and the created property in data', async function () {
@@ -259,13 +273,19 @@ Given('a signed-in landlord owns properties', async function () {
   // A: two active (so newest-first is observable) and one inactive (so "active
   // first" is observable). The After hook deletes all three.
   this.listSubject = await this.seededSubject('primary');
-  const activeFirst = await this.postProbeProperty({ address: 'Acceptance Probe Way List A', units: 2 });
+  const activeFirst = await this.postProbeProperty({
+    address: 'Acceptance Probe Way List A',
+    units: [{ name: 'Unit 1' }, { name: 'Unit 2' }],
+  });
   const inactive = await this.postProbeProperty({
     address: 'Acceptance Probe Way List B',
-    units: 0,
+    units: [],
     isActive: false,
   });
-  const activeSecond = await this.postProbeProperty({ address: 'Acceptance Probe Way List C', units: 1 });
+  const activeSecond = await this.postProbeProperty({
+    address: 'Acceptance Probe Way List C',
+    units: [{ name: 'Unit 1' }],
+  });
   for (const [label, created] of [
     ['the first active row', activeFirst],
     ['the inactive row', inactive],
@@ -341,9 +361,26 @@ Then("data contains only that owner's ordered properties", async function () {
 // --- A list never includes another owner's property ---
 
 Given('two landlord accounts own different properties', async function () {
-  const ownedByFirst = await this.postProbeProperty({ address: 'Acceptance Probe Way Owner A' });
+  const ownedByFirst = await this.postProbeProperty({
+    address: 'Acceptance Probe Way Owner A',
+    units: [{ name: 'Owner A Unit' }],
+    accounts: [{ label: 'Owner A Tax', accountNumber: 'A-TDN-1' }],
+  });
   const ownedBySecond = await this.postProbePropertyAs('second', {
     address: 'Acceptance Probe Way Owner B',
+    units: [
+      {
+        name: 'Owner B Unit',
+        accounts: [
+          {
+            label: 'Owner B Water',
+            provider: 'Maynilad',
+            accountNumber: 'B-68544368',
+          },
+        ],
+      },
+    ],
+    accounts: [{ label: 'Owner B Tax', accountNumber: 'B-TDN-1' }],
   });
   for (const [label, created] of [
     ['the first owner’s row', ownedByFirst],
@@ -353,9 +390,12 @@ Given('two landlord accounts own different properties', async function () {
       created.status === 201 && created.body && created.body.data && created.body.data.id,
       `arrangement failed: ${label} was not created (HTTP ${created.status})`
     );
+    assertPropertyRow(created.body.data, { label });
   }
   this.firstOwnerRow = ownedByFirst.body.data;
   this.secondOwnerRow = ownedBySecond.body.data;
+  this.secondOwnerUnit = ownedBySecond.body.data.units[0];
+  this.secondOwnerAccounts = ownedBySecond.body.data.accounts;
   this.secondOwnerSubject = await this.seededSubject('second');
 });
 
@@ -432,6 +472,7 @@ Given('a property belongs to another landlord', async function () {
     `arrangement failed: the other owner’s property was not created (HTTP ${created.status})`
   );
   this.subjectPropertyId = created.body.data.id;
+  this.secondOwnerProperty = created.body.data;
   this.secondOwnerSubject = await this.seededSubject('second');
 });
 
@@ -479,7 +520,7 @@ Then('the property remains', async function () {
 
 Given('a signed-in landlord posts a valid property payload', async function () {
   // Primary owner A's real token (the default session).
-  this.validPayload = this.probePayload({ units: 1 });
+  this.validPayload = this.probePayload({ units: [{ name: 'Unit 1' }] });
   await this.postProperty(this.validPayload);
 });
 
@@ -525,7 +566,7 @@ Given('a request has no access token', async function () {
 });
 
 When('the client posts a valid property payload', async function () {
-  this.validPayload = this.probePayload({ units: 1 });
+  this.validPayload = this.probePayload({ units: [{ name: 'Unit 1' }] });
   assert.strictEqual(this.requestWithoutToken, true, 'the scenario must have removed the token first');
   await this.postProperty(this.validPayload, { session: false });
 });
@@ -544,14 +585,58 @@ Given("a landlord's access token", async function () {
   assert.ok(claims, 'the landlord’s access token must be a JWT');
   assert.strictEqual(claims.payload.sub, primary.userId, 'the token must be the seeded primary owner’s');
 
-  // A row this landlord really owns, so "no rows are returned" has something
-  // concrete to be absent. The After hook deletes it.
-  const owned = await this.postProbeProperty({ address: 'Acceptance Probe Way Direct API' });
+  // A row this landlord really owns, with a unit and accounts, so "no rows"
+  // and "no property rows" have concrete rows to be absent — including the
+  // rows on the two new property-accounts tables. The After hook deletes it.
+  const owned = await this.postProbeProperty({
+    address: 'Acceptance Probe Way Direct API',
+    units: [
+      {
+        name: 'Direct API Unit',
+        accounts: [
+          {
+            label: 'Direct API Water',
+            provider: 'Maynilad',
+            accountNumber: 'DIRECT-68544368',
+            meterNumber: 'AJP-DIRECT-1',
+          },
+        ],
+      },
+    ],
+    accounts: [
+      {
+        label: 'Direct API Tax',
+        provider: 'BIR',
+        accountNumber: 'DIRECT-TDN-1',
+      },
+    ],
+  });
   assert.ok(
     owned.status === 201 && owned.body && owned.body.data && owned.body.data.id,
     `arrangement failed: the landlord’s row was not created (HTTP ${owned.status})`
   );
+  assertPropertyRow(owned.body.data, { label: 'direct API arranged property' });
   this.directApiRow = owned.body.data;
+
+  // A lessee row too, so the direct property_lessees probe has a concrete
+  // record with sensitive details that must never travel through PostgREST.
+  const unit = owned.body.data.units[0];
+  const lesseeResponse = await this.postProbePropertyLessee({
+    propertyId: owned.body.data.id,
+    ...(unit ? { unitId: unit.id } : {}),
+    fullName: `Direct API Lessee ${owned.body.data.name}`,
+    idType: 'Passport',
+    idNumber: `DIRECT-${owned.body.data.name}`,
+    contactNumber: '+63 917 000 0001',
+    previousAddress: 'Direct API Previous Address',
+    leaseStart: '2026-01-01',
+  });
+  const lesseeBody = assertEnvelope(lesseeResponse, { status: 201, success: true });
+  this.directApiLessee = assertPropertyLesseeRow(lesseeBody.data, {
+    propertyId: owned.body.data.id,
+    unitIds: new Set(owned.body.data.units.map((candidate) => candidate.id)),
+    label: 'direct API arranged lessee',
+  });
 });
 
 When('the client queries the properties table directly through the Supabase Data API', async function () {
@@ -561,33 +646,62 @@ When('the client queries the properties table directly through the Supabase Data
   this.directApiResponse = await queryPropertiesDirectly({ accessToken: this.dataApiToken });
 });
 
+When('the client queries the property_units or property_accounts table directly through the Supabase Data API', async function () {
+  // The same browser-shaped request against both new tables. The property
+  // arranged by the Given holds one unit and its unit-level and property-level
+  // accounts, so a 2xx would hand back concrete rows.
+  const units = await queryPropertyUnitsDirectly({ accessToken: this.dataApiToken });
+  const accounts = await queryPropertyAccountsDirectly({ accessToken: this.dataApiToken });
+  this.directApiResponses = [
+    { table: 'property_units', response: units },
+    { table: 'property_accounts', response: accounts },
+  ];
+});
+
+function assertDirectDataApiRefused(response, tableLabel = 'Data API') {
+  assert.ok(response, `${tableLabel}: the request must have been made first`);
+  // The project disables the Data API: PostgREST answers 503 with the anon key
+  // (design §4, recorded 2026-11-25). A 401/403 would be the other legitimate
+  // refusal if the closure were expressed as a revoked grant instead. What may
+  // never happen is a 2xx.
+  assert.notStrictEqual(response.status, 200, `${tableLabel}: the Data API must not answer 200 for a landlord token`);
+  assert.notStrictEqual(response.status, 206, `${tableLabel}: the Data API must not answer partial content`);
+  assert.ok(
+    [401, 403, 503].includes(response.status),
+    `${tableLabel}: the direct Data API request must be refused (401/403/503), got HTTP ${response.status}: ${response.text.slice(0, 200)}`
+  );
+  assert.ok(
+    response.body && typeof response.body === 'object' && !Array.isArray(response.body),
+    `${tableLabel}: the refusal must be an error body, not rows: ${response.text.slice(0, 200)}`
+  );
+  assert.ok(
+    !Array.isArray(response.body) && !(response.body && Array.isArray(response.body.data)),
+    `${tableLabel}: the refusal must not hand back a row array in any shape`
+  );
+}
+
 Then('the request is refused', async function () {
-  // Two refusals share this sentence. The direct Data API probe (properties and
-  // the ledger) arranged `directApiResponse`; the reminders scenarios arrange a
-  // create whose refusal is the owner-scoped 404, asserted by the reminders
-  // fixtures.
+  // Two refusals share this sentence. The direct Data API probes (properties,
+  // the ledger, and the two new property-accounts tables) arrange responses on
+  // the world; the reminders scenarios arrange a create whose refusal is the
+  // owner-scoped 404, asserted by the reminders fixtures.
+  if (Array.isArray(this.directApiResponses)) {
+    for (const { table, response } of this.directApiResponses) {
+      assertDirectDataApiRefused(response, `the direct Data API request to ${table}`);
+      console.log(
+        `[property-accounts] the direct Data API request to ${table} was refused with HTTP ${response.status}; ` +
+          'the grant revocation itself needs a SQL client this harness does not have'
+      );
+    }
+    return;
+  }
   if (!this.directApiResponse) {
     assertReminderCreateRefused(this);
     return;
   }
 
   const response = this.directApiResponse;
-  assert.ok(response, 'the Data API request must have been made first');
-
-  // The project disables the Data API: PostgREST answers 503 with the anon key
-  // (design §4, recorded 2026-11-25). A 401/403 would be the other legitimate
-  // refusal if the closure were expressed as a revoked grant instead. What may
-  // never happen is a 2xx.
-  assert.notStrictEqual(response.status, 200, 'the Data API must not answer 200 for a landlord token');
-  assert.notStrictEqual(response.status, 206, 'the Data API must not answer partial content');
-  assert.ok(
-    [401, 403, 503].includes(response.status),
-    `the direct Data API request must be refused (401/403/503), got HTTP ${response.status}: ${response.text.slice(0, 200)}`
-  );
-  assert.ok(
-    response.body && typeof response.body === 'object' && !Array.isArray(response.body),
-    `the refusal must be an error body, not rows: ${response.text.slice(0, 200)}`
-  );
+  assertDirectDataApiRefused(response);
 
   // The requirement's grant clause lives in the database catalog: `anon` and
   // `authenticated` must hold no privilege on properties. This harness has no
@@ -655,8 +769,9 @@ When('the operator deletes the property', async function () {
 Then('the property is gone', async function () {
   // The delete flow's shared subject: the ledger cascade scenario arranges
   // `ledgerProperty`; the payment-records cascade scenario arranges
-  // `paymentReminderProperty`.
-  const property = this.paymentReminderProperty || this.ledgerProperty;
+  // `paymentReminderProperty`; the property-accounts cascade scenarios arrange
+  // `cascadeProperty`.
+  const property = this.cascadeProperty || this.paymentReminderProperty || this.ledgerProperty;
   assert.ok(property && property.id, 'the Given must have arranged the property');
   const list = await this.fetchPropertiesListQuiet();
   const rows = list.body && Array.isArray(list.body.data) ? list.body.data : [];

@@ -13,22 +13,32 @@ import { useEffect, useMemo, useRef, useState } from 'react'
 import {
   usePropertiesWithStates,
   useDeleteProperty,
+  usePropertyLessees,
 } from '../hooks/useProperties'
+import { usePaymentReminders } from '../hooks/usePaymentReminders'
 import { usePropertySummaries } from '../hooks/usePropertySummaries'
 import { useTransactions } from '../hooks/useTransactions'
 import {
   PROPERTY_DELETE_REMINDERS_COPY,
   propertyDeleteLedgerCopy,
+  propertyDeleteLesseesCopy,
+  propertyDeleteUnitsAndAccountsCopy,
 } from '../transactions/propertyDeletion'
-import type { PropertyDeleteLedgerKnowledge } from '../transactions/propertyDeletion'
-import { FiAlertCircle, FiTrash2 } from 'react-icons/fi'
+import type {
+  PropertyDeleteLedgerKnowledge,
+  PropertyDeleteLesseesKnowledge,
+} from '../transactions/propertyDeletion'
+import { FiAlertCircle, FiEdit3, FiTrash2 } from 'react-icons/fi'
 import { PropertyTypeIcon } from './PropertyTypeIcon'
+import PropertyDetailsDialog from './PropertyDetailsDialog'
 import { UnreachableState } from './UnreachableState'
 import { Skeleton } from './ui/skeleton'
 import { PROPERTY_TYPE_LABELS } from '#/lib/domain'
-import type { Property } from '#/lib/domain'
-import { formatMoney } from '../lib/format'
+import type { PaymentReminder, Property } from '#/lib/domain'
+import { formatMoney, localDateString } from '../lib/format'
 import { useMediaQuery } from '../hooks/useMediaQuery'
+import { dueCellPresentation, deriveDueReading } from '../properties/dueStatus'
+import { unitsSummary } from '../properties/propertyForm'
 
 // The register's frozen first column (below sm): the property cell pins
 // to the left edge with an opaque paper ground and its own right rule,
@@ -46,9 +56,31 @@ export default function PropertiesList() {
     isLoading: isLedgerLoading,
     error: ledgerError,
   } = useTransactions()
+  const {
+    data: lesseeData,
+    isLoading: isLesseesLoading,
+    error: lesseesError,
+  } = usePropertyLessees()
+  const lessees = lesseeData ?? []
+  const {
+    data: reminderData,
+    isLoading: isRemindersLoading,
+    error: remindersError,
+  } = usePaymentReminders()
+  const today = localDateString()
+  const remindersByPropertyId = useMemo(() => {
+    const grouped = new Map<string, PaymentReminder[]>()
+    for (const reminder of reminderData ?? []) {
+      const own = grouped.get(reminder.propertyId)
+      if (own) own.push(reminder)
+      else grouped.set(reminder.propertyId, [reminder])
+    }
+    return grouped
+  }, [reminderData])
   const deleteProperty = useDeleteProperty()
   const [deleteError, setDeleteError] = useState<string | null>(null)
   const [confirmingId, setConfirmingId] = useState<string | null>(null)
+  const [detailPropertyId, setDetailPropertyId] = useState<string | null>(null)
 
   // The destructive confirm composes as the ledger's does: an inline
   // stamp cluster anchored to the row at sm and up, a bottom sheet with
@@ -87,6 +119,17 @@ export default function PropertiesList() {
     }
   }
 
+  const lesseesDeletionKnowledge = (
+    propertyId: string,
+  ): PropertyDeleteLesseesKnowledge => {
+    if (lesseesError) return { kind: 'unknown' }
+    if (isLesseesLoading) return { kind: 'loading' }
+    return {
+      kind: 'counted',
+      lessees: lessees.filter((lessee) => lessee.propertyId === propertyId),
+    }
+  }
+
   // Focus discipline as the codebase keeps it: the page title is where
   // focus lands when a deleted row cannot hold it.
   const titleRef = useRef<HTMLHeadingElement>(null)
@@ -98,6 +141,10 @@ export default function PropertiesList() {
     confirmingId === null
       ? null
       : (properties.find((p) => p.id === confirmingId) ?? null)
+  const detailProperty =
+    detailPropertyId === null
+      ? null
+      : (properties.find((p) => p.id === detailPropertyId) ?? null)
 
   useEffect(() => {
     if (confirmingId === null) return
@@ -230,7 +277,7 @@ export default function PropertiesList() {
               property, the money in tabular mono. Below sm the name
               column freezes at the left edge and the print slides inside
               its ruled region. */}
-          <table className="w-full table-fixed min-w-[55rem] border-separate border-spacing-0">
+          <table className="w-full table-fixed min-w-[67rem] border-separate border-spacing-0">
             <thead>
               <tr>
                 <th
@@ -244,9 +291,12 @@ export default function PropertiesList() {
                 </th>
                 <th
                   scope="col"
-                  className={`${registerHead} w-[4.5rem] text-right`}
+                  className={`${registerHead} w-[6.5rem] text-right`}
                 >
                   Units
+                </th>
+                <th scope="col" className={`${registerHead} w-[9rem]`}>
+                  Due
                 </th>
                 <th
                   scope="col"
@@ -269,6 +319,12 @@ export default function PropertiesList() {
                 <th scope="col" className={`${registerHead} w-[5.5rem]`}>
                   Status
                 </th>
+                <th
+                  scope="col"
+                  className={`${registerHead} w-[5.5rem] text-right`}
+                >
+                  <span className="sr-only">Details</span>
+                </th>
                 <th scope="col" className="w-[2.75rem]">
                   <span className="sr-only">Actions</span>
                 </th>
@@ -277,6 +333,23 @@ export default function PropertiesList() {
             <tbody>
               {properties.map((property, index) => {
                 const summary = summaryByPropertyId.get(property.id)
+                const dueCell = dueCellPresentation(
+                  remindersError !== null
+                    ? {
+                        status: 'unavailable',
+                        reason: 'Payment reminders could not be loaded.',
+                      }
+                    : isRemindersLoading
+                      ? { status: 'loading' }
+                      : {
+                          status: 'ready',
+                          reading: deriveDueReading(
+                            remindersByPropertyId.get(property.id) ?? [],
+                            property.id,
+                            today,
+                          ),
+                        },
+                )
                 const isConfirming = confirmingId === property.id
                 const isLastRow = index === properties.length - 1
                 // The closing rule owns its seam: the last line carries the
@@ -312,9 +385,65 @@ export default function PropertiesList() {
                       </div>
                     </td>
                     <td
-                      className={`w-[4.5rem] px-3 py-2.5 text-right font-mono text-[12.5px] text-ink-soft tabular-nums ${bottom}`}
+                      className={`w-[6.5rem] px-3 py-2.5 text-right font-mono text-[12.5px] text-ink-soft ${bottom}`}
                     >
-                      {property.units ?? '—'}
+                      <span
+                        className="block truncate"
+                        title={unitsSummary(property.units)}
+                      >
+                        {unitsSummary(property.units)}
+                      </span>
+                    </td>
+                    <td className={`w-[9rem] px-3 py-2.5 ${bottom}`}>
+                      <div
+                        role="group"
+                        aria-label={dueCell.accessibleLabel}
+                        title={dueCell.title}
+                        className="min-w-0"
+                      >
+                        {dueCell.kind === 'delayed' ? (
+                          <>
+                            <span className="flex items-center gap-1 font-mono text-[12.5px] font-semibold tabular-nums text-stamp">
+                              <FiAlertCircle
+                                className="h-3.5 w-3.5 flex-shrink-0"
+                                aria-hidden="true"
+                              />
+                              <span className="truncate">
+                                {dueCell.primary}
+                              </span>
+                            </span>
+                            {dueCell.secondary !== null && (
+                              <span className="block truncate font-sans text-caption text-ink-soft">
+                                {dueCell.secondary}
+                              </span>
+                            )}
+                          </>
+                        ) : dueCell.kind === 'empty' ? (
+                          <span
+                            aria-hidden="true"
+                            className="block font-mono text-[12.5px] text-ink-soft"
+                          >
+                            {dueCell.primary}
+                          </span>
+                        ) : (
+                          <>
+                            <span
+                              className={`block truncate font-mono text-[12.5px] tabular-nums ${
+                                dueCell.kind === 'due'
+                                  ? 'font-semibold text-ink'
+                                  : 'text-ink-soft'
+                              }`}
+                            >
+                              {dueCell.primary}
+                            </span>
+                            {dueCell.secondary !== null && (
+                              <span className="block truncate font-sans text-caption text-ink-soft">
+                                {dueCell.secondary}
+                              </span>
+                            )}
+                          </>
+                        )}
+                      </div>
                     </td>
                     {/* The product question's answer, first: Net on the
                         print wash, semibold, separated by the left rule —
@@ -347,6 +476,22 @@ export default function PropertiesList() {
                       >
                         {property.isActive ? 'Active' : 'Inactive'}
                       </span>
+                    </td>
+                    {/* The details/edit action opens the property dialog:
+                        property fields, Units, and Accounts. */}
+                    <td
+                      className={`w-[5.5rem] px-3 py-2.5 text-right ${bottom}`}
+                    >
+                      <button
+                        type="button"
+                        title="Edit property details"
+                        aria-label="Edit property details"
+                        onClick={() => setDetailPropertyId(property.id)}
+                        className="inline-flex items-center gap-1.5 rounded-[2px] px-1.5 py-0.5 font-sans text-caption font-semibold text-ink-soft transition-colors hover:text-ink focus-visible:outline-2 focus-visible:outline-print"
+                      >
+                        <FiEdit3 className="h-3.5 w-3.5" aria-hidden="true" />
+                        Details
+                      </button>
                     </td>
                     {/* The reserved trailing cell — the page's margin, the
                         ledger's own delete idiom: nothing at rest; the
@@ -414,6 +559,14 @@ export default function PropertiesList() {
                             )}
                           </p>
                           <p className="font-sans text-caption text-ink-soft">
+                            {propertyDeleteUnitsAndAccountsCopy(property)}
+                          </p>
+                          <p className="font-sans text-caption text-ink-soft">
+                            {propertyDeleteLesseesCopy(
+                              lesseesDeletionKnowledge(property.id),
+                            )}
+                          </p>
+                          <p className="font-sans text-caption text-ink-soft">
                             {PROPERTY_DELETE_REMINDERS_COPY}
                           </p>
                         </div>
@@ -428,7 +581,7 @@ export default function PropertiesList() {
                   rule above the portfolio's own figures. */}
               <tr>
                 <td
-                  colSpan={3}
+                  colSpan={4}
                   className="px-3 py-3.5 font-sans text-caption font-semibold uppercase tracking-[0.18em] text-ink-soft"
                 >
                   All properties
@@ -457,6 +610,7 @@ export default function PropertiesList() {
                     ),
                   )}
                 </td>
+                <td />
                 <td />
                 <td />
               </tr>
@@ -489,6 +643,14 @@ export default function PropertiesList() {
               )}
             </span>
             <span className="mt-1 block font-sans text-caption text-ink-soft">
+              {propertyDeleteUnitsAndAccountsCopy(confirmingProperty)}
+            </span>
+            <span className="mt-1 block font-sans text-caption text-ink-soft">
+              {propertyDeleteLesseesCopy(
+                lesseesDeletionKnowledge(confirmingProperty.id),
+              )}
+            </span>
+            <span className="mt-1 block font-sans text-caption text-ink-soft">
               {PROPERTY_DELETE_REMINDERS_COPY}
             </span>
           </p>
@@ -510,6 +672,13 @@ export default function PropertiesList() {
             </button>
           </div>
         </div>
+      )}
+      {detailProperty !== null && (
+        <PropertyDetailsDialog
+          key={detailProperty.id}
+          property={detailProperty}
+          onClose={() => setDetailPropertyId(null)}
+        />
       )}
     </div>
   )

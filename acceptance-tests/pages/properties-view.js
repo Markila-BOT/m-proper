@@ -96,6 +96,88 @@ async function deleteProperty(page, name) {
   await card.waitFor({ state: 'detached', timeout: WAIT_MS });
 }
 
+// --- the due reading (property-due-status) ---
+
+// The due cell is the same row's accessible group. Its accessible name
+// carries the full reading (day/label or Delayed count), while its visible
+// text is the line an operator reads; the icon inside is decorative.
+const DUE_REMINDERS_URL = /\/api\/payment-reminders(?:\/|$|\?)/;
+
+function dueCell(page, name) {
+  return page
+    .locator('main')
+    .getByRole('heading', { name, exact: true })
+    .locator('xpath=ancestor::tr[1]')
+    .getByRole('group')
+    .first();
+}
+
+async function readDueCell(cell) {
+  const text = (await cell.innerText()).trim();
+  const accessibleLabel = ((await cell.getAttribute('aria-label')) || '').trim();
+  const icons = cell.locator('svg');
+  const iconCount = await icons.count();
+  const iconAriaHidden = [];
+  for (let index = 0; index < iconCount; index += 1) {
+    iconAriaHidden.push(await icons.nth(index).getAttribute('aria-hidden'));
+  }
+  return { text, accessibleLabel, iconCount, iconAriaHidden };
+}
+
+async function dueReading(page, name, { timeout = WAIT_MS } = {}) {
+  const cell = dueCell(page, name);
+  await cell.waitFor({ state: 'visible', timeout });
+  return readDueCell(cell);
+}
+
+// Every register line's due reading, in the table's order. Used by the
+// loading and unavailable scenarios, which speak about every property's cell
+// rather than only the arranged probe.
+async function dueReadings(page) {
+  const rows = page.locator('main table tbody tr');
+  const count = await rows.count();
+  const readings = [];
+  for (let index = 0; index < count; index += 1) {
+    const row = rows.nth(index);
+    const heading = row.locator('h2').first();
+    if ((await heading.count()) === 0) continue;
+    const propertyName = (await heading.innerText()).trim();
+    const cell = row.getByRole('group').first();
+    if ((await cell.count()) === 0) continue;
+    const reading = await readDueCell(cell);
+    readings.push({ propertyName, ...reading });
+  }
+  return readings;
+}
+
+// Holds the reminders fetch open so the loading state can be observed while
+// the schedule is genuinely still unknown. The returned function lifts the
+// hold and removes the route; page close also lifts it so a failed scenario
+// cannot leave a handler waiting.
+async function holdRemindersReachability(page, onHold = () => {}) {
+  let release;
+  const gate = new Promise((resolve) => {
+    release = resolve;
+  });
+  let released = false;
+  const releaseOnce = () => {
+    if (released) return;
+    released = true;
+    release();
+  };
+  const handler = async (route) => {
+    onHold(route.request().url());
+    await gate;
+    await route.continue().catch(() => {});
+  };
+  await page.route(DUE_REMINDERS_URL, handler);
+  page.once('close', releaseOnce);
+  return async () => {
+    await page.unroute(DUE_REMINDERS_URL, handler).catch(() => {});
+    releaseOnce();
+  };
+}
+
 // --- the shared unreachable state (surface-api-unreachable-state) ---
 
 async function expectUnreachableRegisterState(page) {
@@ -118,5 +200,9 @@ module.exports = {
   cancelPropertyDelete,
   propertyDeleteConfirm,
   confirmationCopy,
+  dueCell,
+  dueReading,
+  dueReadings,
+  holdRemindersReachability,
   expectUnreachableRegisterState,
 };

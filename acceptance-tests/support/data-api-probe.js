@@ -23,7 +23,12 @@ const { acceptanceEnv } = require('./env');
 const { readPublicWebEnv } = require('./web-bundle');
 
 const TABLE_SELECTS = {
-  properties: 'id,name,address,type,units,is_active,created_at',
+  properties: 'id,name,address,type,is_active,created_at',
+  property_units: 'id,property_id,name,created_at,updated_at',
+  property_accounts:
+    'id,property_id,unit_id,label,provider,account_number,meter_number,notes,created_at,updated_at',
+  property_lessees:
+    'id,property_id,unit_id,full_name,id_type,id_number,contact_number,previous_address,lease_start,lease_end,created_at,updated_at',
   transactions: 'id,property_id,date,description,category,type,amount,created_at',
 };
 
@@ -73,8 +78,29 @@ function queryPropertiesDirectly(options = {}) {
   return queryDirectly('properties', options);
 }
 
+function queryPropertyUnitsDirectly(options = {}) {
+  return queryDirectly('property_units', options);
+}
+
+function queryPropertyAccountsDirectly(options = {}) {
+  return queryDirectly('property_accounts', options);
+}
+
+function queryPropertyLesseesDirectly(options = {}) {
+  return queryDirectly('property_lessees', options);
+}
+
 function queryTransactionsDirectly(options = {}) {
   return queryDirectly('transactions', options);
 }
 
-module.exports = { projectUrl, publishableKey, queryPropertiesDirectly, queryTransactionsDirectly };
+module.exports = {
+  projectUrl,
+  publishableKey,
+  queryDirectly,
+  queryPropertiesDirectly,
+  queryPropertyUnitsDirectly,
+  queryPropertyAccountsDirectly,
+  queryPropertyLesseesDirectly,
+  queryTransactionsDirectly,
+};

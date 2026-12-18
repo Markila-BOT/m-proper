@@ -65,6 +65,12 @@ class AcceptanceWorld extends World {
     return response;
   }
 
+  async patchProperty(id, payload, subject = {}) {
+    const response = await api.patchPropertyById(id, payload, subject);
+    this.responses.push(response);
+    return response;
+  }
+
   async deletePropertyById(id, subject = {}) {
     const response = await api.deletePropertyById(id, subject);
     this.responses.push(response);
@@ -75,6 +81,82 @@ class AcceptanceWorld extends World {
     const response = await api.deletePropertyWithoutId();
     this.responses.push(response);
     return response;
+  }
+
+  // ---- property units and accounts (the property-accounts capability) ----
+
+  async postPropertyUnit(payload, subject = {}) {
+    const response = await api.postPropertyUnit(payload, subject);
+    this.responses.push(response);
+    return response;
+  }
+
+  async patchPropertyUnit(id, payload, subject = {}) {
+    const response = await api.patchPropertyUnit(id, payload, subject);
+    this.responses.push(response);
+    return response;
+  }
+
+  async deletePropertyUnitById(id, subject = {}) {
+    const response = await api.deletePropertyUnitById(id, subject);
+    this.responses.push(response);
+    return response;
+  }
+
+  async postPropertyAccount(payload, subject = {}) {
+    const response = await api.postPropertyAccount(payload, subject);
+    this.responses.push(response);
+    return response;
+  }
+
+  async patchPropertyAccount(id, payload, subject = {}) {
+    const response = await api.patchPropertyAccount(id, payload, subject);
+    this.responses.push(response);
+    return response;
+  }
+
+  async deletePropertyAccountById(id, subject = {}) {
+    const response = await api.deletePropertyAccountById(id, subject);
+    this.responses.push(response);
+    return response;
+  }
+
+  // ---- property lessees (the property-lessees capability) ----
+
+  async getPropertyLesseesList(subject = {}) {
+    const response = await api.getPropertyLesseesList(subject);
+    this.responses.push(response);
+    return response;
+  }
+
+  async postPropertyLessee(payload, subject = {}) {
+    const response = await api.postPropertyLessee(payload, subject);
+    this.responses.push(response);
+    return response;
+  }
+
+  async patchPropertyLessee(id, payload, subject = {}) {
+    const response = await api.patchPropertyLessee(id, payload, subject);
+    this.responses.push(response);
+    return response;
+  }
+
+  async deletePropertyLesseeById(id, subject = {}) {
+    const response = await api.deletePropertyLesseeById(id, subject);
+    this.responses.push(response);
+    return response;
+  }
+
+  // Arrangement: create a lessee without recording it as a subject request.
+  // The row hangs from an owned property, so the After property delete sweeps
+  // it through the database cascade.
+  async postProbePropertyLessee(payload, subject = undefined) {
+    return api.postPropertyLessee(payload, subject || undefined);
+  }
+
+  // Internal verification list read (not recorded).
+  async fetchPropertyLesseesListQuiet(subject = {}) {
+    return api.getPropertyLesseesList(subject);
   }
 
   // ---- ledger entries (the transactions capability) ----
@@ -361,7 +443,6 @@ class AcceptanceWorld extends World {
       name,
       address: 'Acceptance Probe Way 1',
       type: 'residential',
-      units: 1,
       ...overrides,
     };
   }

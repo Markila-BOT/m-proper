@@ -10,7 +10,7 @@
  * carries the driver's text.
  */
 import { fail, jsonResponse, ok } from './envelope.ts'
-import { databaseFailure } from './errors.ts'
+import { databaseFailure, sqlStateOf } from './errors.ts'
 import {
   deleteOwnedPropertyQuery,
   deletedOrNotFound,
@@ -18,8 +18,21 @@ import {
   listOwnedPropertiesQuery,
   parsePropertyId,
   toProperty,
+  updateOwnedPropertyQuery,
   validateCreateProperty,
+  validateUpdateProperty,
 } from './properties.ts'
+import {
+  DUPLICATE_UNIT_NAME_MESSAGE,
+  insertOwnedPropertyAccountQuery,
+  insertOwnedPropertyUnitQuery,
+  listOwnedPropertyAccountsQuery,
+  listOwnedPropertyUnitsQuery,
+} from './property-accounts.ts'
+import type {
+  PropertyAccountRow,
+  PropertyUnitRow,
+} from './property-accounts.ts'
 import { readIdentity, assertSameOrigin } from '../auth/session.ts'
 import { getDatabase } from '../db.ts'
 import type { AppDatabase } from '../db.ts'
@@ -31,7 +44,23 @@ export const AUTH_UNAVAILABLE_MESSAGE =
   'Authentication is temporarily unavailable. Try again shortly.'
 export const ORIGIN_REFUSED_MESSAGE = 'Request origin is not allowed'
 export const PROPERTY_ID_REQUIRED_MESSAGE = 'Property ID is required'
+export const PROPERTY_UPDATED_MESSAGE = 'Property updated successfully'
 const INVALID_BODY_MESSAGE = 'Invalid request body'
+const UNIQUE_VIOLATION = '23505'
+
+function groupByProperty<T extends { propertyId: string }>(
+  rows: readonly T[],
+): Map<string, T[]> {
+  const grouped = new Map<string, T[]>()
+
+  for (const row of rows) {
+    const list = grouped.get(row.propertyId) ?? []
+    list.push(row)
+    grouped.set(row.propertyId, list)
+  }
+
+  return grouped
+}
 
 export interface PropertyRouteDeps {
   identity: (request: Request) => Promise<IdentityResult>
@@ -102,16 +131,25 @@ export async function handleListProperties(
   }
 
   try {
-    const rows = await listOwnedPropertiesQuery(
-      deps.database(),
-      authorization.identity.userId,
-    )
+    const database = deps.database()
+    const ownerId = authorization.identity.userId
+    const rows = await listOwnedPropertiesQuery(database, ownerId)
+    const units = await listOwnedPropertyUnitsQuery(database, ownerId)
+    const accounts = await listOwnedPropertyAccountsQuery(database, ownerId)
+    const unitsByProperty = groupByProperty(units)
+    const accountsByProperty = groupByProperty(accounts)
 
     return jsonResponse(
       200,
       ok(
         'Properties fetched successfully',
-        rows.map((row) => toProperty(row)),
+        rows.map((row) =>
+          toProperty(
+            row,
+            unitsByProperty.get(row.id) ?? [],
+            accountsByProperty.get(row.id) ?? [],
+          ),
+        ),
       ),
     )
   } catch (error) {
@@ -145,14 +183,119 @@ export async function handleCreateProperty(
   }
 
   try {
-    const [row] = await insertOwnedPropertyQuery(
-      deps.database(),
+    const property = validated.value
+    const created = await deps.database().transaction(async (tx) => {
+      const [row] = await insertOwnedPropertyQuery(tx, property)
+      const base = Date.now()
+      let tick = 0
+      const units: PropertyUnitRow[] = []
+      const accounts: PropertyAccountRow[] = []
+
+      const insertAccount = async (
+        account: (typeof property.accounts)[number],
+        unitId: string | null,
+      ) => {
+        const [inserted] = await insertOwnedPropertyAccountQuery(
+          tx,
+          {
+            ownerId: property.ownerId,
+            propertyId: row.id,
+            unitId,
+            ...account,
+          },
+          new Date(base + tick++),
+        )
+        accounts.push(inserted)
+      }
+
+      for (const unit of property.units) {
+        const [inserted] = await insertOwnedPropertyUnitQuery(
+          tx,
+          {
+            ownerId: property.ownerId,
+            propertyId: row.id,
+            name: unit.name,
+          },
+          new Date(base + tick++),
+        )
+        units.push(inserted)
+
+        for (const account of unit.accounts) {
+          await insertAccount(account, inserted.id)
+        }
+      }
+
+      for (const account of property.accounts) {
+        await insertAccount(account, null)
+      }
+
+      return toProperty(row, units, accounts)
+    })
+
+    return jsonResponse(201, ok('Property created successfully', created))
+  } catch (error) {
+    return sqlStateOf(error) === UNIQUE_VIOLATION
+      ? jsonResponse(400, fail(DUPLICATE_UNIT_NAME_MESSAGE))
+      : failureResponse(error)
+  }
+}
+
+/** PATCH /api/properties/:id — update fields and return the nested property. */
+export async function handleUpdateProperty(
+  request: Request,
+  rawId: string | undefined,
+  deps: PropertyRouteDeps = defaultPropertyRouteDeps(),
+): Promise<Response> {
+  const authorization = await authorize(request, deps, { mutating: true })
+
+  if (!authorization.ok) {
+    return authorization.response
+  }
+
+  const id = parsePropertyId(rawId ?? '')
+
+  if (id === null) {
+    return jsonResponse(400, fail(PROPERTY_ID_REQUIRED_MESSAGE))
+  }
+
+  let body: unknown
+
+  try {
+    body = await request.json()
+  } catch {
+    return jsonResponse(400, fail(INVALID_BODY_MESSAGE))
+  }
+
+  const validated = validateUpdateProperty(body)
+
+  if (!validated.ok) {
+    return jsonResponse(validated.status, fail(validated.message))
+  }
+
+  try {
+    const database = deps.database()
+    const ownerId = authorization.identity.userId
+    const [row] = await updateOwnedPropertyQuery(
+      database,
+      id,
+      ownerId,
       validated.value,
     )
 
+    if (row === undefined) {
+      return jsonResponse(404, fail(`Property ${id} not found`))
+    }
+
+    const units = (await listOwnedPropertyUnitsQuery(database, ownerId)).filter(
+      (unit) => unit.propertyId === row.id,
+    )
+    const accounts = (
+      await listOwnedPropertyAccountsQuery(database, ownerId)
+    ).filter((account) => account.propertyId === row.id)
+
     return jsonResponse(
-      201,
-      ok('Property created successfully', toProperty(row)),
+      200,
+      ok(PROPERTY_UPDATED_MESSAGE, toProperty(row, units, accounts)),
     )
   } catch (error) {
     return failureResponse(error)

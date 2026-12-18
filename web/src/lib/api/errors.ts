@@ -85,3 +85,33 @@ export function databaseFailure(error: unknown): DatabaseFailure {
     ? { status: 503, message: UNAVAILABLE_MESSAGE }
     : { status: 500, message: INTERNAL_MESSAGE }
 }
+
+/**
+ * The SQLSTATE a thrown Postgres error carries, when it carries one. Drizzle
+ * wraps driver errors (`DrizzleQueryError`), so the code may live on the cause
+ * chain rather than the top-level error.
+ */
+export function sqlStateOf(error: unknown): string | null {
+  const seen = new Set<unknown>()
+  let current: unknown = error
+
+  while (
+    typeof current === 'object' &&
+    current !== null &&
+    !seen.has(current)
+  ) {
+    seen.add(current)
+
+    if ('code' in current) {
+      const code = (current as { code?: unknown }).code
+
+      if (typeof code === 'string') {
+        return code
+      }
+    }
+
+    current = 'cause' in current ? (current as { cause?: unknown }).cause : null
+  }
+
+  return null
+}

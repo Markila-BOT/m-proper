@@ -22,6 +22,20 @@
       "when": 1797132120694,
       "tag": "0002_payment_reminders",
       "breakpoints": true
+    },
+    {
+      "idx": 3,
+      "version": "7",
+      "when": 1797302364142,
+      "tag": "0003_property_accounts",
+      "breakpoints": true
+    },
+    {
+      "idx": 4,
+      "version": "7",
+      "when": 1797308453439,
+      "tag": "0004_property_lessees",
+      "breakpoints": true
     }
   ]
 }

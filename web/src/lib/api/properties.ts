@@ -1,40 +1,69 @@
 // web/src/lib/api/properties.ts
 /**
- * The properties contract, ported from `api/src/routes/properties.rs`.
+ * The properties contract, ported from `api/src/routes/properties.rs` and
+ * extended by `property-accounts`.
  *
  * Validation happens before any query, the owner always comes from the verified
  * identity, and every statement carries the owner predicate. The connection is
  * the database owner, so RLS is not what scopes these rows (ADR-0008); the
- * queries are.
+ * queries are. The legacy `properties.units` count is neither selected nor
+ * written; units live in `property_units`.
  */
 import { and, desc, eq } from 'drizzle-orm'
 
 import { PROPERTY_TYPE } from '../domain.ts'
 import type { Property, PropertyType } from '../domain.ts'
 import { properties as propertiesTable } from '../../../db/schema.ts'
-import type { AppDatabase } from '../db.ts'
+import type { DatabaseExecutor } from '../db.ts'
+import {
+  toPropertyAccount,
+  toPropertyUnit,
+  validateInitialPropertyAccounts,
+  validateInitialPropertyUnits,
+} from './property-accounts.ts'
+import type {
+  NewInitialPropertyAccount,
+  NewInitialPropertyUnit,
+  PropertyAccountRow,
+  PropertyUnitRow,
+} from './property-accounts.ts'
+
+export { parsePropertyId } from './property-accounts.ts'
 
 export const MISSING_FIELDS_MESSAGE =
   'Missing required fields: name, address, and type are required'
 export const INVALID_TYPE_MESSAGE =
   'Invalid property type. Must be one of: "residential", "commercial", "lot"'
-export const INVALID_UNITS_MESSAGE =
-  'Invalid units. Units must be zero or greater'
 export const INVALID_IS_ACTIVE_MESSAGE =
   'Invalid isActive. It must be a boolean'
+export const EMPTY_PROPERTY_UPDATE_MESSAGE =
+  'Invalid update. Provide at least one of name, address, type, or isActive'
 
 /** A validated create, with the owner already derived from the identity. */
 export interface NewProperty {
   name: string
   address: string
   type: PropertyType
-  units: number | null
+  units: NewInitialPropertyUnit[]
+  accounts: NewInitialPropertyAccount[]
   isActive: boolean
   ownerId: string
 }
 
+/** The fields a PATCH may move. */
+export interface PropertyChanges {
+  name?: string
+  address?: string
+  type?: PropertyType
+  isActive?: boolean
+}
+
 export type CreateValidation =
   { ok: true; value: NewProperty } | { ok: false; status: 400; message: string }
+
+export type UpdateValidation =
+  | { ok: true; value: PropertyChanges }
+  | { ok: false; status: 400; message: string }
 
 interface Owner {
   userId: string
@@ -42,7 +71,7 @@ interface Owner {
 
 const VALID_TYPES: ReadonlySet<string> = new Set(Object.values(PROPERTY_TYPE))
 
-function invalid(message: string): CreateValidation {
+function invalid(message: string): { ok: false; status: 400; message: string } {
   return { ok: false, status: 400, message }
 }
 
@@ -66,7 +95,8 @@ export function isPropertyType(value: string): value is PropertyType {
 
 /**
  * Validates a create body. Any owner the client sends is simply never read:
- * only `owner.userId` reaches the row.
+ * only `owner.userId` reaches the row. Initial units and accounts are validated
+ * before any write so a rejected item cannot leave a partial property.
  */
 export function validateCreateProperty(
   body: unknown,
@@ -88,14 +118,6 @@ export function validateCreateProperty(
     return invalid(INVALID_TYPE_MESSAGE)
   }
 
-  const units = body.units
-
-  if (units !== undefined && units !== null) {
-    if (typeof units !== 'number' || !Number.isInteger(units) || units < 0) {
-      return invalid(INVALID_UNITS_MESSAGE)
-    }
-  }
-
   const isActive = body.isActive
 
   if (
@@ -106,48 +128,87 @@ export function validateCreateProperty(
     return invalid(INVALID_IS_ACTIVE_MESSAGE)
   }
 
+  const units = validateInitialPropertyUnits(body.units)
+
+  if (!units.ok) {
+    return invalid(units.message)
+  }
+
+  const accounts = validateInitialPropertyAccounts(body.accounts)
+
+  if (!accounts.ok) {
+    return invalid(accounts.message)
+  }
+
   return {
     ok: true,
     value: {
       name,
       address,
       type,
-      units: typeof units === 'number' ? units : null,
+      units: units.value,
+      accounts: accounts.value,
       isActive: typeof isActive === 'boolean' ? isActive : true,
       ownerId: owner.userId,
     },
   }
 }
 
-const UUID_CANONICAL =
-  /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
-const UUID_SIMPLE = /^[0-9a-f]{32}$/i
-
-/**
- * Parses a property id the way the Rust route did before its query: a
- * hyphenated or hyphenless UUID is accepted and normalised; anything else is an
- * unparsable id and answers 400. Never reaches Postgres.
- */
-export function parsePropertyId(value: string): string | null {
-  const trimmed = value.trim()
-
-  if (UUID_CANONICAL.test(trimmed)) {
-    return trimmed.toLowerCase()
+/** Validates a PATCH body. Unknown fields are ignored; an empty update is 400. */
+export function validateUpdateProperty(body: unknown): UpdateValidation {
+  if (!isRecord(body)) {
+    return invalid(EMPTY_PROPERTY_UPDATE_MESSAGE)
   }
 
-  if (UUID_SIMPLE.test(trimmed)) {
-    const hex = trimmed.toLowerCase()
+  const changes: PropertyChanges = {}
 
-    return [
-      hex.slice(0, 8),
-      hex.slice(8, 12),
-      hex.slice(12, 16),
-      hex.slice(16, 20),
-      hex.slice(20),
-    ].join('-')
+  if (body.name !== undefined) {
+    const name = requiredText(body.name)
+
+    if (name === null) {
+      return invalid(MISSING_FIELDS_MESSAGE)
+    }
+
+    changes.name = name
   }
 
-  return null
+  if (body.address !== undefined) {
+    const address = requiredText(body.address)
+
+    if (address === null) {
+      return invalid(MISSING_FIELDS_MESSAGE)
+    }
+
+    changes.address = address
+  }
+
+  if (body.type !== undefined) {
+    const type = requiredText(body.type)
+
+    if (type === null) {
+      return invalid(MISSING_FIELDS_MESSAGE)
+    }
+
+    if (!isPropertyType(type)) {
+      return invalid(INVALID_TYPE_MESSAGE)
+    }
+
+    changes.type = type
+  }
+
+  if (body.isActive !== undefined) {
+    if (typeof body.isActive !== 'boolean') {
+      return invalid(INVALID_IS_ACTIVE_MESSAGE)
+    }
+
+    changes.isActive = body.isActive
+  }
+
+  if (Object.keys(changes).length === 0) {
+    return invalid(EMPTY_PROPERTY_UPDATE_MESSAGE)
+  }
+
+  return { ok: true, value: changes }
 }
 
 export interface PropertyRow {
@@ -155,19 +216,23 @@ export interface PropertyRow {
   name: string
   address: string
   type: string
-  units: number | null
   isActive: boolean
   createdAt: Date
 }
 
 /** The wire property: domain fields only, and no owner in either convention. */
-export function toProperty(row: PropertyRow): Property {
+export function toProperty(
+  row: PropertyRow,
+  units: readonly PropertyUnitRow[] = [],
+  accounts: readonly PropertyAccountRow[] = [],
+): Property {
   return {
     id: row.id,
     name: row.name,
     address: row.address,
     type: row.type as PropertyType,
-    ...(row.units === null ? {} : { units: row.units }),
+    units: units.map(toPropertyUnit),
+    accounts: accounts.map(toPropertyAccount),
     isActive: row.isActive,
     createdAt: row.createdAt.toISOString(),
   }
@@ -191,18 +256,30 @@ export function deletedOrNotFound(
   return { ok: true }
 }
 
+// Drizzle emits every column of a table definition on INSERT. The legacy
+// nullable `units` column must not be written by the new code during the
+// expand release (design decision 2), so mark that runtime column non-insertable.
+// The schema definition itself is untouched for drizzle-kit and the drift tests.
+;(
+  propertiesTable.units as unknown as {
+    config: { generated?: { type: string } }
+  }
+).config.generated = { type: 'always' }
+
 /** The columns every response and every query shares; owner is absent. */
 export const PROPERTY_COLUMNS = {
   id: propertiesTable.id,
   name: propertiesTable.name,
   address: propertiesTable.address,
   type: propertiesTable.type,
-  units: propertiesTable.units,
   isActive: propertiesTable.isActive,
   createdAt: propertiesTable.createdAt,
 } as const
 
-export function listOwnedPropertiesQuery(db: AppDatabase, ownerId: string) {
+export function listOwnedPropertiesQuery(
+  db: DatabaseExecutor,
+  ownerId: string,
+) {
   return db
     .select(PROPERTY_COLUMNS)
     .from(propertiesTable)
@@ -211,7 +288,7 @@ export function listOwnedPropertiesQuery(db: AppDatabase, ownerId: string) {
 }
 
 export function insertOwnedPropertyQuery(
-  db: AppDatabase,
+  db: DatabaseExecutor,
   property: NewProperty,
 ) {
   return db
@@ -220,15 +297,29 @@ export function insertOwnedPropertyQuery(
       name: property.name,
       address: property.address,
       type: property.type,
-      units: property.units,
       isActive: property.isActive,
       ownerId: property.ownerId,
     })
     .returning(PROPERTY_COLUMNS)
 }
 
+export function updateOwnedPropertyQuery(
+  db: DatabaseExecutor,
+  id: string,
+  ownerId: string,
+  changes: PropertyChanges,
+) {
+  return db
+    .update(propertiesTable)
+    .set(changes)
+    .where(
+      and(eq(propertiesTable.id, id), eq(propertiesTable.ownerId, ownerId)),
+    )
+    .returning(PROPERTY_COLUMNS)
+}
+
 export function deleteOwnedPropertyQuery(
-  db: AppDatabase,
+  db: DatabaseExecutor,
   id: string,
   ownerId: string,
 ) {

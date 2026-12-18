@@ -369,7 +369,9 @@ Given("the API running against the configured database", async function () {
 When(
   "a property is created, listed, and deleted through the API",
   async function () {
-    this.roundTripPayload = this.probePayload({ units: 2 });
+    this.roundTripPayload = this.probePayload({
+      units: [{ name: 'Unit 1' }, { name: 'Unit 2' }],
+    });
     await this.postProperty(this.roundTripPayload);
     const created = this.lastResponse().body && this.lastResponse().body.data;
     assert.ok(
@@ -455,7 +457,9 @@ When(
   async function () {
     // The same three subject requests, in the same order, the envelope step
     // asserts over: create (201), list (200), delete (200).
-    this.roundTripPayload = this.probePayload({ units: 2 });
+    this.roundTripPayload = this.probePayload({
+      units: [{ name: 'Unit 1' }, { name: 'Unit 2' }],
+    });
     await this.postProperty(this.roundTripPayload);
     const created = this.lastResponse().body && this.lastResponse().body.data;
     assert.ok(

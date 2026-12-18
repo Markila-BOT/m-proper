@@ -326,3 +326,199 @@ export const paymentOccurrences = pgTable(
     ),
   ],
 )
+
+/**
+ * Explicit property units, replacing the legacy numeric `properties.units`
+ * count (design decision 1). A unit is pinned to the same owner as its property
+ * through the composite key, and its name is unique per property ignoring case.
+ * The `(id, property_id, owner_id)` key is the target of the account's
+ * three-column reference so an account's unit must belong to the same property
+ * and owner.
+ *
+ * RLS, the policies, and the grant revokes are hand-authored in the migration;
+ * drizzle-kit cannot model them (ADR-0011).
+ */
+export const propertyUnits = pgTable(
+  'property_units',
+  {
+    id: uuid('id')
+      .primaryKey()
+      .default(sql`gen_random_uuid()`),
+    ownerId: uuid('owner_id').notNull(),
+    propertyId: uuid('property_id').notNull(),
+    name: text('name').notNull(),
+    createdAt: timestamp('created_at', { withTimezone: true })
+      .notNull()
+      .defaultNow(),
+    updatedAt: timestamp('updated_at', { withTimezone: true })
+      .notNull()
+      .defaultNow(),
+  },
+  (table) => [
+    unique('property_units_owner_id_id_key').on(table.ownerId, table.id),
+    unique('property_units_id_property_id_owner_id_key').on(
+      table.id,
+      table.propertyId,
+      table.ownerId,
+    ),
+    check('property_units_name_check', sql`length(btrim(${table.name})) > 0`),
+    foreignKey({
+      name: 'property_units_owner_id_fkey',
+      columns: [table.ownerId],
+      foreignColumns: [authUsers.id],
+    }).onDelete('cascade'),
+    foreignKey({
+      name: 'property_units_property_id_owner_id_fkey',
+      columns: [table.propertyId, table.ownerId],
+      foreignColumns: [properties.id, properties.ownerId],
+    }).onDelete('cascade'),
+    uniqueIndex('property_units_property_name_key').on(
+      table.propertyId,
+      sql`lower(${table.name})`,
+    ),
+    index('property_units_owner_id_idx').on(table.ownerId),
+    index('property_units_property_id_idx').on(table.propertyId),
+  ],
+)
+
+/**
+ * A flexible utility or tax account attached to a property or one of its units
+ * (design decision 1). The nullable `unit_id` uses Postgres `MATCH SIMPLE`: a
+ * property-level account skips the three-column reference but still has to
+ * match `(property_id, owner_id)`, while a unit-level account must match one
+ * unit belonging to the same property and owner.
+ *
+ * RLS, the policies, and the grant revokes are hand-authored in the migration;
+ * drizzle-kit cannot model them (ADR-0011).
+ */
+export const propertyAccounts = pgTable(
+  'property_accounts',
+  {
+    id: uuid('id')
+      .primaryKey()
+      .default(sql`gen_random_uuid()`),
+    ownerId: uuid('owner_id').notNull(),
+    propertyId: uuid('property_id').notNull(),
+    unitId: uuid('unit_id'),
+    label: text('label').notNull(),
+    provider: text('provider'),
+    accountNumber: text('account_number'),
+    meterNumber: text('meter_number'),
+    notes: text('notes'),
+    createdAt: timestamp('created_at', { withTimezone: true })
+      .notNull()
+      .defaultNow(),
+    updatedAt: timestamp('updated_at', { withTimezone: true })
+      .notNull()
+      .defaultNow(),
+  },
+  (table) => [
+    unique('property_accounts_owner_id_id_key').on(table.ownerId, table.id),
+    check(
+      'property_accounts_label_check',
+      sql`length(btrim(${table.label})) > 0`,
+    ),
+    foreignKey({
+      name: 'property_accounts_owner_id_fkey',
+      columns: [table.ownerId],
+      foreignColumns: [authUsers.id],
+    }).onDelete('cascade'),
+    foreignKey({
+      name: 'property_accounts_property_id_owner_id_fkey',
+      columns: [table.propertyId, table.ownerId],
+      foreignColumns: [properties.id, properties.ownerId],
+    }).onDelete('cascade'),
+    foreignKey({
+      name: 'property_accounts_unit_id_property_id_owner_id_fkey',
+      columns: [table.unitId, table.propertyId, table.ownerId],
+      foreignColumns: [
+        propertyUnits.id,
+        propertyUnits.propertyId,
+        propertyUnits.ownerId,
+      ],
+    }).onDelete('cascade'),
+    index('property_accounts_owner_id_idx').on(table.ownerId),
+    index('property_accounts_property_id_idx').on(table.propertyId),
+    index('property_accounts_unit_id_idx').on(table.unitId),
+  ],
+)
+
+/**
+ * A property lessee: one person renting a property or one of its units for a
+ * lease period (design decision 1). The nullable `unit_id` uses Postgres
+ * `MATCH SIMPLE`: a property-level lessee skips the three-column reference but
+ * still has to match `(property_id, owner_id)`, while a unit-level lessee must
+ * match one unit belonging to the same property and owner.
+ *
+ * RLS, the policies, and the grant revokes are hand-authored in the migration;
+ * drizzle-kit cannot model them (ADR-0011).
+ */
+export const propertyLessees = pgTable(
+  'property_lessees',
+  {
+    id: uuid('id')
+      .primaryKey()
+      .default(sql`gen_random_uuid()`),
+    ownerId: uuid('owner_id').notNull(),
+    propertyId: uuid('property_id').notNull(),
+    unitId: uuid('unit_id'),
+    fullName: text('full_name').notNull(),
+    idType: text('id_type').notNull(),
+    idNumber: text('id_number').notNull(),
+    contactNumber: text('contact_number'),
+    previousAddress: text('previous_address'),
+    leaseStart: date('lease_start').notNull(),
+    leaseEnd: date('lease_end'),
+    createdAt: timestamp('created_at', { withTimezone: true })
+      .notNull()
+      .defaultNow(),
+    updatedAt: timestamp('updated_at', { withTimezone: true })
+      .notNull()
+      .defaultNow(),
+  },
+  (table) => [
+    unique('property_lessees_owner_id_id_key').on(table.ownerId, table.id),
+    check(
+      'property_lessees_full_name_check',
+      sql`length(btrim(${table.fullName})) > 0`,
+    ),
+    check(
+      'property_lessees_id_type_check',
+      sql`length(btrim(${table.idType})) > 0`,
+    ),
+    check(
+      'property_lessees_id_number_check',
+      sql`length(btrim(${table.idNumber})) > 0`,
+    ),
+    check(
+      'property_lessees_lease_end_check',
+      sql`${table.leaseEnd} is null or ${table.leaseEnd} >= ${table.leaseStart}`,
+    ),
+    foreignKey({
+      name: 'property_lessees_owner_id_fkey',
+      columns: [table.ownerId],
+      foreignColumns: [authUsers.id],
+    }).onDelete('cascade'),
+    foreignKey({
+      name: 'property_lessees_property_id_owner_id_fkey',
+      columns: [table.propertyId, table.ownerId],
+      foreignColumns: [properties.id, properties.ownerId],
+    }).onDelete('cascade'),
+    foreignKey({
+      name: 'property_lessees_unit_id_property_id_owner_id_fkey',
+      columns: [table.unitId, table.propertyId, table.ownerId],
+      foreignColumns: [
+        propertyUnits.id,
+        propertyUnits.propertyId,
+        propertyUnits.ownerId,
+      ],
+    }).onDelete('cascade'),
+    index('property_lessees_owner_id_idx').on(table.ownerId),
+    index('property_lessees_property_id_idx').on(table.propertyId),
+    index('property_lessees_unit_id_idx').on(table.unitId),
+    index('property_lessees_property_id_lease_start_idx').on(
+      table.propertyId,
+      table.leaseStart,
+    ),
+  ],
+)

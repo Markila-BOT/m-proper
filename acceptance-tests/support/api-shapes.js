@@ -6,7 +6,45 @@
 const assert = require('node:assert/strict');
 
 const PROPERTY_TYPES = new Set(['residential', 'commercial', 'lot']);
-const PROPERTY_ROW_KEYS = ['id', 'name', 'address', 'type', 'isActive', 'createdAt'];
+const PROPERTY_ROW_KEYS = [
+  'id',
+  'name',
+  'address',
+  'type',
+  'units',
+  'accounts',
+  'isActive',
+  'createdAt',
+];
+const PROPERTY_UNIT_ROW_KEYS = ['id', 'propertyId', 'name', 'createdAt', 'updatedAt'];
+const PROPERTY_ACCOUNT_ROW_KEYS = [
+  'id',
+  'propertyId',
+  'unitId',
+  'label',
+  'provider',
+  'accountNumber',
+  'meterNumber',
+  'notes',
+  'createdAt',
+  'updatedAt',
+];
+const PROPERTY_LESSEE_ROW_KEYS = [
+  'id',
+  'propertyId',
+  'unitId',
+  'fullName',
+  'idType',
+  'idNumber',
+  'contactNumber',
+  'previousAddress',
+  'leaseStart',
+  'leaseEnd',
+  'createdAt',
+  'updatedAt',
+];
+// Every spelling an owner's identity could leak under. None may appear.
+const OWNER_KEYS = ['ownerId', 'owner_id', 'owner', 'userId', 'user_id'];
 
 function assertEnvelope(response, { status, success }) {
   assert.ok(response.body, `expected a JSON envelope, got: ${response.text?.slice(0, 200)}`);
@@ -27,7 +65,147 @@ function assertEnvelope(response, { status, success }) {
   return response.body;
 }
 
+function assertTrimmedNonEmptyString(value, label) {
+  assert.strictEqual(typeof value, 'string', `${label} must be a string`);
+  assert.ok(value.length > 0, `${label} must be non-empty`);
+  assert.strictEqual(value, value.trim(), `${label} must be trimmed`);
+}
+
+function assertOptionalText(value, label) {
+  if (value === null) return;
+  assertTrimmedNonEmptyString(value, label);
+}
+
+/** A unit row nested in a property: id, propertyId, trimmed name, timestamps. */
+function assertPropertyUnitRow(unit, { label = 'property unit', propertyId = null } = {}) {
+  assert.ok(unit, `${label} must be an object, not null`);
+  assert.strictEqual(typeof unit, 'object', `${label} must be an object`);
+  for (const key of PROPERTY_UNIT_ROW_KEYS) {
+    assert.ok(key in unit, `${label} must carry camelCase field "${key}"`);
+  }
+  assertTrimmedNonEmptyString(unit.id, `${label}.id`);
+  assertTrimmedNonEmptyString(unit.propertyId, `${label}.propertyId`);
+  if (propertyId !== null) {
+    assert.strictEqual(unit.propertyId, propertyId, `${label}.propertyId must match its property`);
+  }
+  assertTrimmedNonEmptyString(unit.name, `${label}.name`);
+  assert.ok(!Number.isNaN(Date.parse(unit.createdAt)), `${label}.createdAt must be a timestamp`);
+  assert.ok(!Number.isNaN(Date.parse(unit.updatedAt)), `${label}.updatedAt must be a timestamp`);
+  assertNoOwner(unit, label);
+  return unit;
+}
+
+/** An account row nested in a property: flexible optionals, nullable unitId. */
+function assertPropertyAccountRow(
+  account,
+  { label = 'property account', propertyId = null, unitIds = null } = {}
+) {
+  assert.ok(account, `${label} must be an object, not null`);
+  assert.strictEqual(typeof account, 'object', `${label} must be an object`);
+  for (const key of PROPERTY_ACCOUNT_ROW_KEYS) {
+    assert.ok(key in account, `${label} must carry camelCase field "${key}"`);
+  }
+  assertTrimmedNonEmptyString(account.id, `${label}.id`);
+  assertTrimmedNonEmptyString(account.propertyId, `${label}.propertyId`);
+  if (propertyId !== null) {
+    assert.strictEqual(
+      account.propertyId,
+      propertyId,
+      `${label}.propertyId must match its property`
+    );
+  }
+  assert.ok(
+    account.unitId === null || typeof account.unitId === 'string',
+    `${label}.unitId must be a string or null`
+  );
+  if (account.unitId !== null) {
+    assertTrimmedNonEmptyString(account.unitId, `${label}.unitId`);
+    if (unitIds !== null) {
+      assert.ok(
+        unitIds.has(account.unitId),
+        `${label}.unitId must name a unit on the same property`
+      );
+    }
+  }
+  assertTrimmedNonEmptyString(account.label, `${label}.label`);
+  assertOptionalText(account.provider, `${label}.provider`);
+  assertOptionalText(account.accountNumber, `${label}.accountNumber`);
+  assertOptionalText(account.meterNumber, `${label}.meterNumber`);
+  assertOptionalText(account.notes, `${label}.notes`);
+  assert.ok(!Number.isNaN(Date.parse(account.createdAt)), `${label}.createdAt must be a timestamp`);
+  assert.ok(!Number.isNaN(Date.parse(account.updatedAt)), `${label}.updatedAt must be a timestamp`);
+  assertNoOwner(account, label);
+  return account;
+}
+
+/**
+ * A lessee row: property/unit scope, required identity details, optional
+ * contact/previous-address (null or trimmed non-empty), lease dates, and no
+ * owner on the wire.
+ */
+function assertPropertyLesseeRow(row, { label = 'property lessee', propertyId = null, unitIds = null } = {}) {
+  assert.ok(row, `${label} must be an object, not null`);
+  assert.strictEqual(typeof row, 'object', `${label} must be an object`);
+  for (const key of PROPERTY_LESSEE_ROW_KEYS) {
+    assert.ok(key in row, `${label} must carry camelCase field "${key}"`);
+  }
+  assertTrimmedNonEmptyString(row.id, `${label}.id`);
+  assertTrimmedNonEmptyString(row.propertyId, `${label}.propertyId`);
+  if (propertyId !== null) {
+    assert.strictEqual(
+      row.propertyId,
+      propertyId,
+      `${label}.propertyId must match its property`
+    );
+  }
+  assert.ok(
+    row.unitId === null || typeof row.unitId === 'string',
+    `${label}.unitId must be a string or null`
+  );
+  if (row.unitId !== null) {
+    assertTrimmedNonEmptyString(row.unitId, `${label}.unitId`);
+    if (unitIds !== null) {
+      assert.ok(
+        unitIds.has(row.unitId),
+        `${label}.unitId must name a unit on the same property`
+      );
+    }
+  }
+  assertTrimmedNonEmptyString(row.fullName, `${label}.fullName`);
+  assertTrimmedNonEmptyString(row.idType, `${label}.idType`);
+  assertTrimmedNonEmptyString(row.idNumber, `${label}.idNumber`);
+  assertOptionalText(row.contactNumber, `${label}.contactNumber`);
+  assertOptionalText(row.previousAddress, `${label}.previousAddress`);
+  assert.ok(
+    isCalendarDate(row.leaseStart),
+    `${label}.leaseStart must be a real calendar day as YYYY-MM-DD (got ${JSON.stringify(row.leaseStart)})`
+  );
+  assertOptionalCalendarDate(row.leaseEnd, `${label}.leaseEnd`);
+  if (row.leaseEnd !== null) {
+    assert.ok(
+      row.leaseEnd >= row.leaseStart,
+      `${label}.leaseEnd must be on or after its leaseStart`
+    );
+  }
+  assert.ok(!Number.isNaN(Date.parse(row.createdAt)), `${label}.createdAt must be a timestamp`);
+  assert.ok(!Number.isNaN(Date.parse(row.updatedAt)), `${label}.updatedAt must be a timestamp`);
+  assertNoOwner(row, label);
+  return row;
+}
+
+function assertCreationOrder(rows, label) {
+  for (let index = 1; index < rows.length; index += 1) {
+    const previous = rows[index - 1];
+    const current = rows[index];
+    assert.ok(
+      Date.parse(previous.createdAt) <= Date.parse(current.createdAt),
+      `${label} must stay in creation order (row ${index} broke it)`
+    );
+  }
+}
+
 function assertPropertyRow(row, { label = 'property row' } = {}) {
+  assert.ok(row, `${label} must be an object, not null`);
   assert.strictEqual(typeof row, 'object', `${label} must be an object`);
   for (const key of PROPERTY_ROW_KEYS) {
     assert.ok(key in row, `${label} must carry camelCase field "${key}"`);
@@ -36,14 +214,41 @@ function assertPropertyRow(row, { label = 'property row' } = {}) {
   assert.strictEqual(typeof row.name, 'string', `${label}.name must be a string`);
   assert.strictEqual(typeof row.address, 'string', `${label}.address must be a string`);
   assert.ok(PROPERTY_TYPES.has(row.type), `${label}.type must be one of residential/commercial/lot`);
+  assert.ok(Array.isArray(row.units), `${label}.units must be an array of unit records`);
+  assert.ok(Array.isArray(row.accounts), `${label}.accounts must be an array of account records`);
   assert.strictEqual(typeof row.isActive, 'boolean', `${label}.isActive must be a boolean`);
   assert.ok(!Number.isNaN(Date.parse(row.createdAt)), `${label}.createdAt must be a timestamp`);
-  if ('units' in row) {
+
+  const unitIds = new Set();
+  row.units.forEach((unit, index) => {
+    assertPropertyUnitRow(unit, {
+      label: `${label}.units[${index}]`,
+      propertyId: row.id,
+    });
+    assert.ok(!unitIds.has(unit.id), `${label}.units must not repeat unit id ${unit.id}`);
+    unitIds.add(unit.id);
+  });
+  assertCreationOrder(row.units, `${label}.units`);
+
+  const accountIds = new Set();
+  row.accounts.forEach((account, index) => {
+    assertPropertyAccountRow(account, {
+      label: `${label}.accounts[${index}]`,
+      propertyId: row.id,
+      unitIds,
+    });
     assert.ok(
-      typeof row.units === 'number' && Number.isInteger(row.units),
-      `${label}.units must be an integer when present`
+      !accountIds.has(account.id),
+      `${label}.accounts must not repeat account id ${account.id}`
     );
+    accountIds.add(account.id);
+  });
+  assertCreationOrder(row.accounts, `${label}.accounts`);
+
+  for (const key of OWNER_KEYS) {
+    assert.ok(!(key in row), `${label} must not expose the owner (found "${key}")`);
   }
+  return row;
 }
 
 // --- Ledger entries (the transactions capability) ---
@@ -64,9 +269,6 @@ const TRANSACTION_ROW_KEYS = [
   'amount',
   'createdAt',
 ];
-// Every spelling an owner's identity could leak under. None may appear.
-const OWNER_KEYS = ['ownerId', 'owner_id', 'owner', 'userId', 'user_id'];
-
 const CALENDAR_DATE = /^(\d{4})-(\d{2})-(\d{2})$/;
 
 // A real calendar day, not just a date-shaped string: date is a calendar
@@ -302,6 +504,9 @@ function assertOccurrenceRow(row, { label = 'payment occurrence' } = {}) {
 module.exports = {
   assertEnvelope,
   assertPropertyRow,
+  assertPropertyUnitRow,
+  assertPropertyAccountRow,
+  assertPropertyLesseeRow,
   PROPERTY_TYPES,
   assertTransactionRow,
   assertPaymentLabelRow,

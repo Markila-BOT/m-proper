@@ -13,8 +13,8 @@
     "lint": "eslint",
     "db:generate": "drizzle-kit generate --config=drizzle.config.ts",
     "db:migrate": "node --experimental-strip-types scripts/migrate.ts",
-    "test:unit": "node --experimental-strip-types --test src/lib/*.test.ts src/lib/auth/*.test.ts src/lib/api/*.test.ts src/transactions/*.test.ts src/reminders/*.test.ts db/*.test.ts scripts/*.test.ts",
-    "test:integration": "node --experimental-strip-types --test src/lib/api/properties.integration.ts src/lib/api/transactions.integration.ts",
+    "test:unit": "node --experimental-strip-types --test src/lib/*.test.ts src/lib/auth/*.test.ts src/lib/api/*.test.ts src/transactions/*.test.ts src/reminders/*.test.ts src/properties/*.test.ts src/rental-contracts/*.test.ts db/*.test.ts scripts/*.test.ts",
+    "test:integration": "node --experimental-strip-types --test src/lib/api/properties.integration.ts src/lib/api/transactions.integration.ts src/lib/api/property-lessees.integration.ts",
     "format": "prettier --write . && eslint --fix",
     "check": "prettier --check ."
   },
@@ -24,6 +24,7 @@
     "@radix-ui/react-popover": "^1.3.1",
     "@radix-ui/react-select": "^2.4.1",
     "@radix-ui/react-slot": "^1.5.0",
+    "@react-pdf/renderer": "^4.9.2",
     "@supabase/ssr": "^0.12.7",
     "@supabase/supabase-js": "^2.119.2",
     "@tailwindcss/vite": "^4.3.5",

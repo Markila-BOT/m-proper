@@ -1018,7 +1018,7 @@ Then("it never accepts the token", async function () {
           name: "Acceptance Probe Auth Outage",
           address: "Acceptance Probe Way 5",
           type: "lot",
-          units: 1,
+          units: [{ name: "Unit 1" }],
         },
         { context: this.probeContext },
       ),

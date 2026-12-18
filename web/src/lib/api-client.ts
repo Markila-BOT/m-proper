@@ -8,17 +8,27 @@
 import type {
   CreatePaymentLabelRequest,
   CreatePaymentReminderRequest,
+  CreatePropertyAccountRequest,
+  CreatePropertyLesseeRequest,
   CreatePropertyRequest,
+  CreatePropertyUnitRequest,
   CreateTransactionRequest,
   PaymentLabel,
   PaymentOccurrence,
   PaymentReminder,
   PaymentReminderDetail,
   Property,
+  PropertyAccount,
+  PropertyLessee,
+  PropertyUnit,
   Transaction,
   UpdatePaymentLabelRequest,
   UpdatePaymentOccurrenceRequest,
   UpdatePaymentReminderRequest,
+  UpdatePropertyAccountRequest,
+  UpdatePropertyLesseeRequest,
+  UpdatePropertyRequest,
+  UpdatePropertyUnitRequest,
 } from '#/lib/domain'
 
 export type ApiEnvelope<T = unknown> = {
@@ -101,6 +111,10 @@ export const propertiesApi = {
     return result.data
   },
 
+  update(id: string, changes: UpdatePropertyRequest): Promise<Property> {
+    return sendJson(`/api/properties/${id}`, 'PATCH', changes)
+  },
+
   async delete(id: string): Promise<boolean> {
     const response = await apiFetch(`/api/properties/${id}`, {
       method: 'DELETE',
@@ -110,6 +124,75 @@ export const propertiesApi = {
       throw new ApiError(result.message, response.status)
     }
     return true
+  },
+}
+
+async function deleteResource(path: string): Promise<boolean> {
+  const response = await apiFetch(path, { method: 'DELETE' })
+  const result = await parseEnvelope(response)
+  if (!result.success) {
+    throw new ApiError(result.message, response.status)
+  }
+  return true
+}
+
+export const propertyUnitsApi = {
+  create(unit: CreatePropertyUnitRequest): Promise<PropertyUnit> {
+    return sendJson('/api/property-units', 'POST', unit)
+  },
+
+  update(
+    id: string,
+    changes: UpdatePropertyUnitRequest,
+  ): Promise<PropertyUnit> {
+    return sendJson(`/api/property-units/${id}`, 'PATCH', changes)
+  },
+
+  remove(id: string): Promise<boolean> {
+    return deleteResource(`/api/property-units/${id}`)
+  },
+}
+
+export const propertyAccountsApi = {
+  create(account: CreatePropertyAccountRequest): Promise<PropertyAccount> {
+    return sendJson('/api/property-accounts', 'POST', account)
+  },
+
+  update(
+    id: string,
+    changes: UpdatePropertyAccountRequest,
+  ): Promise<PropertyAccount> {
+    return sendJson(`/api/property-accounts/${id}`, 'PATCH', changes)
+  },
+
+  remove(id: string): Promise<boolean> {
+    return deleteResource(`/api/property-accounts/${id}`)
+  },
+}
+
+export const propertyLesseesApi = {
+  async getAll(): Promise<PropertyLessee[]> {
+    const response = await apiFetch('/api/property-lessees')
+    const result = await parseEnvelope<PropertyLessee[]>(response)
+    if (!result.success) {
+      throw new ApiError(result.message, response.status)
+    }
+    return result.data ?? []
+  },
+
+  create(lessee: CreatePropertyLesseeRequest): Promise<PropertyLessee> {
+    return sendJson('/api/property-lessees', 'POST', lessee)
+  },
+
+  update(
+    id: string,
+    changes: UpdatePropertyLesseeRequest,
+  ): Promise<PropertyLessee> {
+    return sendJson(`/api/property-lessees/${id}`, 'PATCH', changes)
+  },
+
+  remove(id: string): Promise<boolean> {
+    return deleteResource(`/api/property-lessees/${id}`)
   },
 }
 
@@ -311,6 +394,14 @@ export const queryKeys = {
         ...queryKeys.paymentReminders.detail(reminderId),
         'occurrences',
       ] as const,
+  },
+  propertyLessees: {
+    all: ['property-lessees'] as const,
+    lists: () => [...queryKeys.propertyLessees.all, 'list'] as const,
+    list: () => [...queryKeys.propertyLessees.lists()] as const,
+    details: () => [...queryKeys.propertyLessees.all, 'detail'] as const,
+    detail: (id: string) =>
+      [...queryKeys.propertyLessees.details(), id] as const,
   },
   paymentOccurrences: {
     all: ['payment-occurrences'] as const,

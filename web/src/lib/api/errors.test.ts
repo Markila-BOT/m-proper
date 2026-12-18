@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import { test } from 'node:test'
 
 import { DatabaseConfigError } from '../db.ts'
-import { databaseFailure } from './errors.ts'
+import { databaseFailure, sqlStateOf } from './errors.ts'
 
 // A query can fail because the database is unreachable (503: retry) or because
 // the statement is wrong (500: an operator problem). The two must never be
@@ -75,4 +75,35 @@ test('treats a non-error value as a server error', () => {
     status: 500,
     message: 'Internal server error',
   })
+})
+
+// Drizzle wraps driver errors in DrizzleQueryError, carrying the SQLSTATE on
+// the cause chain. The shared helper walks the chain without changing direct
+// code reads.
+
+test('reads a direct SQLSTATE code', () => {
+  assert.equal(sqlStateOf(coded('23505')), '23505')
+})
+
+test('reads a SQLSTATE code from a wrapped Drizzle error cause', () => {
+  const wrapped = new Error('Failed query: insert into property_units', {
+    cause: coded('23505'),
+  })
+
+  assert.equal(sqlStateOf(wrapped), '23505')
+})
+
+test('walks a nested cause chain for the SQLSTATE code', () => {
+  const inner = new Error('duplicate key', { cause: coded('23505') })
+  const outer = new Error('Failed query', { cause: inner })
+
+  assert.equal(sqlStateOf(outer), '23505')
+})
+
+test('returns null when no cause carries a string code', () => {
+  assert.equal(sqlStateOf(new Error('no code')), null)
+  assert.equal(
+    sqlStateOf(new Error('bad code', { cause: { code: 23505 } })),
+    null,
+  )
 })

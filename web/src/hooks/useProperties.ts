@@ -1,6 +1,26 @@
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query'
-import { propertiesApi, queryKeys } from '#/lib/api-client'
-import type { CreatePropertyRequest } from '#/lib/domain'
+import {
+  propertiesApi,
+  propertyAccountsApi,
+  propertyLesseesApi,
+  propertyUnitsApi,
+  queryKeys,
+} from '#/lib/api-client'
+import type {
+  CreatePropertyAccountRequest,
+  CreatePropertyLesseeRequest,
+  CreatePropertyRequest,
+  CreatePropertyUnitRequest,
+  UpdatePropertyAccountRequest,
+  UpdatePropertyLesseeRequest,
+  UpdatePropertyRequest,
+  UpdatePropertyUnitRequest,
+} from '#/lib/domain'
+import {
+  invalidatePropertiesQueries,
+  invalidatePropertyDeletionQueries,
+  invalidatePropertyLesseesQueries,
+} from '#/lib/propertyQueries'
 import { usePropertyStore } from '../stores/propertyStore'
 
 // Hook to get all properties
@@ -23,13 +43,26 @@ export const useCreateProperty = () => {
   return useMutation({
     mutationFn: (property: CreatePropertyRequest) =>
       propertiesApi.create(property),
-    onSuccess: () => {
-      // Invalidate and refetch properties list
-      queryClient.invalidateQueries({ queryKey: queryKeys.properties.all })
-    },
+    onSuccess: () => invalidatePropertiesQueries(queryClient),
     onError: (error: Error) => {
       console.error('Failed to create property:', error)
     },
+  })
+}
+
+// Hook to update an existing property's fields
+export const useUpdateProperty = () => {
+  const queryClient = useQueryClient()
+
+  return useMutation({
+    mutationFn: ({
+      id,
+      changes,
+    }: {
+      id: string
+      changes: UpdatePropertyRequest
+    }) => propertiesApi.update(id, changes),
+    onSuccess: () => invalidatePropertiesQueries(queryClient),
   })
 }
 
@@ -38,15 +71,124 @@ export const useDeleteProperty = () => {
   const queryClient = useQueryClient()
   return useMutation({
     mutationFn: (id: string) => propertiesApi.delete(id),
-    onSuccess: () => {
-      queryClient.invalidateQueries({ queryKey: queryKeys.properties.all })
-      // The property's ledger entries are deleted with it by the database's
-      // cascade (design §7), so the ledger must reload its owner set too.
-      queryClient.invalidateQueries({ queryKey: queryKeys.transactions.all })
-    },
+    onSuccess: () => invalidatePropertyDeletionQueries(queryClient),
     onError: (error: Error) => {
       console.error('Failed to delete property:', error)
     },
+  })
+}
+
+export const useCreatePropertyUnit = () => {
+  const queryClient = useQueryClient()
+
+  return useMutation({
+    mutationFn: (unit: CreatePropertyUnitRequest) =>
+      propertyUnitsApi.create(unit),
+    onSuccess: () => invalidatePropertiesQueries(queryClient),
+  })
+}
+
+export const useUpdatePropertyUnit = () => {
+  const queryClient = useQueryClient()
+
+  return useMutation({
+    mutationFn: ({
+      id,
+      changes,
+    }: {
+      id: string
+      changes: UpdatePropertyUnitRequest
+    }) => propertyUnitsApi.update(id, changes),
+    onSuccess: () => invalidatePropertiesQueries(queryClient),
+  })
+}
+
+export const useDeletePropertyUnit = () => {
+  const queryClient = useQueryClient()
+
+  return useMutation({
+    mutationFn: (id: string) => propertyUnitsApi.remove(id),
+    // Deleting a unit cascades only its own lessees, so both queries refresh.
+    onSuccess: () =>
+      Promise.all([
+        invalidatePropertiesQueries(queryClient),
+        invalidatePropertyLesseesQueries(queryClient),
+      ]),
+  })
+}
+
+export const useCreatePropertyAccount = () => {
+  const queryClient = useQueryClient()
+
+  return useMutation({
+    mutationFn: (account: CreatePropertyAccountRequest) =>
+      propertyAccountsApi.create(account),
+    onSuccess: () => invalidatePropertiesQueries(queryClient),
+  })
+}
+
+export const useUpdatePropertyAccount = () => {
+  const queryClient = useQueryClient()
+
+  return useMutation({
+    mutationFn: ({
+      id,
+      changes,
+    }: {
+      id: string
+      changes: UpdatePropertyAccountRequest
+    }) => propertyAccountsApi.update(id, changes),
+    onSuccess: () => invalidatePropertiesQueries(queryClient),
+  })
+}
+
+export const useDeletePropertyAccount = () => {
+  const queryClient = useQueryClient()
+
+  return useMutation({
+    mutationFn: (id: string) => propertyAccountsApi.remove(id),
+    onSuccess: () => invalidatePropertiesQueries(queryClient),
+  })
+}
+
+export const usePropertyLessees = () =>
+  useQuery({
+    queryKey: queryKeys.propertyLessees.list(),
+    queryFn: propertyLesseesApi.getAll,
+    retry: 1,
+  })
+
+export const useCreatePropertyLessee = () => {
+  const queryClient = useQueryClient()
+
+  return useMutation({
+    mutationFn: (lessee: CreatePropertyLesseeRequest) =>
+      propertyLesseesApi.create(lessee),
+    onSuccess: () => invalidatePropertyLesseesQueries(queryClient),
+  })
+}
+
+export const useUpdatePropertyLessee = () => {
+  const queryClient = useQueryClient()
+
+  return useMutation({
+    mutationFn: ({
+      id,
+      changes,
+    }: {
+      id: string
+      changes: UpdatePropertyLesseeRequest
+    }) => propertyLesseesApi.update(id, changes),
+    onSuccess: () => invalidatePropertyLesseesQueries(queryClient),
+  })
+}
+
+export const useDeletePropertyLessee = () => {
+  const queryClient = useQueryClient()
+
+  return useMutation({
+    mutationFn: (id: string) => propertyLesseesApi.remove(id),
+    onSuccess: () => invalidatePropertyLesseesQueries(queryClient),
   })
 }
 

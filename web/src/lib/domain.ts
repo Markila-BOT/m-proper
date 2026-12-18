@@ -28,22 +28,126 @@ export const TRANSACTION_TYPE_LABELS = {
   [TRANSACTION_TYPE.EXPENSE]: 'Expense',
 } as const
 
+export type PropertyUnit = {
+  id: string
+  propertyId: string
+  name: string
+  createdAt: string
+  updatedAt: string
+}
+
+export type PropertyAccount = {
+  id: string
+  propertyId: string
+  unitId: string | null
+  label: string
+  provider: string | null
+  accountNumber: string | null
+  meterNumber: string | null
+  notes: string | null
+  createdAt: string
+  updatedAt: string
+}
+
+export type PropertyLessee = {
+  id: string
+  propertyId: string
+  unitId: string | null
+  fullName: string
+  idType: string
+  idNumber: string
+  contactNumber: string | null
+  previousAddress: string | null
+  leaseStart: string
+  leaseEnd: string | null
+  createdAt: string
+  updatedAt: string
+}
+
 export type Property = {
   id: string
   name: string
   address: string
   type: PropertyType
-  units?: number
+  units: PropertyUnit[]
+  accounts: PropertyAccount[]
   isActive: boolean
   createdAt: string
+}
+
+export type UpdatePropertyRequest = {
+  name?: string
+  address?: string
+  type?: PropertyType
+  isActive?: boolean
+}
+
+export type CreatePropertyAccountInput = {
+  label: string
+  provider?: string | null
+  accountNumber?: string | null
+  meterNumber?: string | null
+  notes?: string | null
+}
+
+export type CreatePropertyUnitInput = {
+  name: string
+  accounts?: CreatePropertyAccountInput[]
 }
 
 export type CreatePropertyRequest = {
   name: string
   address: string
   type: PropertyType
-  units?: number
   isActive?: boolean
+  units?: CreatePropertyUnitInput[]
+  accounts?: CreatePropertyAccountInput[]
+}
+
+export type CreatePropertyUnitRequest = {
+  propertyId: string
+  name: string
+}
+
+export type UpdatePropertyUnitRequest = {
+  name: string
+}
+
+export type CreatePropertyAccountRequest = CreatePropertyAccountInput & {
+  propertyId: string
+  unitId?: string | null
+}
+
+export type UpdatePropertyAccountRequest = {
+  label?: string
+  provider?: string | null
+  accountNumber?: string | null
+  meterNumber?: string | null
+  notes?: string | null
+  unitId?: string | null
+}
+
+export type CreatePropertyLesseeRequest = {
+  propertyId: string
+  unitId?: string | null
+  fullName: string
+  idType: string
+  idNumber: string
+  contactNumber?: string | null
+  previousAddress?: string | null
+  leaseStart: string
+  leaseEnd?: string | null
+}
+
+export type UpdatePropertyLesseeRequest = {
+  unitId?: string | null
+  fullName?: string
+  idType?: string
+  idNumber?: string
+  contactNumber?: string | null
+  previousAddress?: string | null
+  leaseStart?: string
+  leaseEnd?: string | null
 }
 
 /**

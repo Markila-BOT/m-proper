@@ -13,15 +13,16 @@ const tabs = [
   { to: '/overview', label: 'Overview' },
   { to: '/transactions', label: 'Transactions' },
   { to: '/properties', label: 'Properties' },
+  { to: '/contracts', label: 'Contracts' },
   { to: '/reminders', label: 'Reminders' },
 ] as const
 
 export default function NavigationTabs() {
   return (
     <nav aria-label="Sections">
-      {/* Four short labels never need a scroll container: the row wraps
-          instead, so the glass pane holds no scrolling subtree (the blur
-          boundary is structural — decision 3). Wide viewports stay one line. */}
+      {/* Short labels never need a scroll container: the row wraps instead,
+          so the glass pane holds no scrolling subtree (the blur boundary is
+          structural — decision 3). Wide viewports stay one line. */}
       <div className="flex flex-wrap gap-x-7 px-6 lg:px-9">
         {tabs.map((tab) => (
           <Link

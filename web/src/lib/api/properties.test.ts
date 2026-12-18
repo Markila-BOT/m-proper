@@ -12,9 +12,15 @@ import {
   listOwnedPropertiesQuery,
   parsePropertyId,
   toProperty,
+  updateOwnedPropertyQuery,
   validateCreateProperty,
+  validateUpdateProperty,
 } from './properties.ts'
 import type { PropertyRow } from './properties.ts'
+import type {
+  PropertyAccountRow,
+  PropertyUnitRow,
+} from './property-accounts.ts'
 
 // Validation mirrors `api/src/routes/properties.rs::NewProperty::from_request`
 // and the properties spec: required trimmed name/address/type, the closed type
@@ -34,13 +40,18 @@ function validBody(overrides: Record<string, unknown> = {}) {
 }
 
 function assertBadRequest(
-  result: ReturnType<typeof validateCreateProperty>,
+  result:
+    | ReturnType<typeof validateCreateProperty>
+    | ReturnType<typeof validateUpdateProperty>,
   pattern: RegExp,
 ) {
   assert.equal(result.ok, false)
+  if (result.ok) return
   assert.equal(result.status, 400)
   assert.match(result.message, pattern)
 }
+
+const UNIT_ID = 'a1b2c3d4-e5f6-4a7b-8c9d-0e1f2a3b4c5d'
 
 test('accepts a valid body and derives the owner from the identity', () => {
   const result = validateCreateProperty(validBody(), OWNER)
@@ -51,7 +62,8 @@ test('accepts a valid body and derives the owner from the identity', () => {
       name: 'Riverside Duplex',
       address: '12 River Road',
       type: 'residential',
-      units: null,
+      units: [],
+      accounts: [],
       isActive: true,
       ownerId: OWNER.userId,
     },
@@ -116,45 +128,135 @@ test('rejects a type outside the closed enum', () => {
   )
 })
 
-test('rejects a negative units value', () => {
+for (const units of [-1, 0, 2, 1.5, '2', null, {}]) {
+  test(`rejects the non-array legacy units value ${JSON.stringify(units)}`, () => {
+    assertBadRequest(
+      validateCreateProperty(validBody({ units }), OWNER),
+      /Invalid units\. Units must be an array/,
+    )
+  })
+}
+
+test('accepts initial units and nested accounts', () => {
+  const result = validateCreateProperty(
+    validBody({
+      units: [
+        {
+          name: '  Unit 1  ',
+          accounts: [
+            {
+              label: '  Water  ',
+              provider: ' Maynilad ',
+              accountNumber: ' 68544368 ',
+              meterNumber: ' AJP-15 ',
+              notes: '   ',
+            },
+          ],
+        },
+      ],
+      accounts: [
+        {
+          label: ' Electricity ',
+          provider: ' Meralco ',
+          accountNumber: ' 1234 ',
+        },
+      ],
+    }),
+    OWNER,
+  )
+
+  assert.ok(result.ok)
+  assert.deepEqual(result.value.units, [
+    {
+      name: 'Unit 1',
+      accounts: [
+        {
+          label: 'Water',
+          provider: 'Maynilad',
+          accountNumber: '68544368',
+          meterNumber: 'AJP-15',
+          notes: null,
+        },
+      ],
+    },
+  ])
+  assert.deepEqual(result.value.accounts, [
+    {
+      label: 'Electricity',
+      provider: 'Meralco',
+      accountNumber: '1234',
+      meterNumber: null,
+      notes: null,
+    },
+  ])
+})
+
+for (const units of [
+  [null],
+  ['Unit 1'],
+  [{}],
+  [{ name: '' }],
+  [{ name: '   ' }],
+  [{ name: 42 }],
+]) {
+  test(`rejects an invalid initial unit ${JSON.stringify(units)}`, () => {
+    assertBadRequest(
+      validateCreateProperty(validBody({ units }), OWNER),
+      /unit name is required|each unit must be an object/i,
+    )
+  })
+}
+
+test('rejects duplicate initial unit names ignoring case', () => {
   assertBadRequest(
-    validateCreateProperty(validBody({ units: -1 }), OWNER),
-    /Invalid units/,
+    validateCreateProperty(
+      validBody({
+        units: [{ name: 'Unit 1' }, { name: '  unit 1  ' }],
+      }),
+      OWNER,
+    ),
+    /Unit names must be unique within a property/,
   )
 })
 
-test('accepts zero units', () => {
-  const result = validateCreateProperty(validBody({ units: 0 }), OWNER)
-
-  assert.equal(result.ok, true)
-  assert.equal(result.value.units, 0)
-})
-
-test('reads absent units as null', () => {
-  const result = validateCreateProperty(validBody(), OWNER)
-
-  assert.equal(result.ok, true)
-  assert.equal(result.value.units, null)
-})
-
-test('reads null units as null', () => {
-  const result = validateCreateProperty(validBody({ units: null }), OWNER)
-
-  assert.equal(result.ok, true)
-  assert.equal(result.value.units, null)
-})
-
-test('rejects fractional units', () => {
+test('rejects a rejected initial nested account before any write', () => {
   assertBadRequest(
-    validateCreateProperty(validBody({ units: 1.5 }), OWNER),
-    /Invalid units/,
+    validateCreateProperty(
+      validBody({
+        units: [
+          {
+            name: 'Unit 1',
+            accounts: [{ label: '   ' }],
+          },
+        ],
+      }),
+      OWNER,
+    ),
+    /Account label is required/,
   )
 })
 
-test('rejects non-numeric units', () => {
+test('rejects a non-array accounts field', () => {
   assertBadRequest(
-    validateCreateProperty(validBody({ units: '2' }), OWNER),
-    /Invalid units/,
+    validateCreateProperty(validBody({ accounts: {} }), OWNER),
+    /Invalid accounts\. Accounts must be an array/,
+  )
+})
+
+test('rejects a blank top-level initial account label', () => {
+  assertBadRequest(
+    validateCreateProperty(validBody({ accounts: [{ label: '   ' }] }), OWNER),
+    /Account label is required/,
+  )
+})
+
+test('rejects a unit nested accounts field that is not an array', () => {
+  assertBadRequest(
+    validateCreateProperty(
+      validBody({ units: [{ name: 'Unit 1', accounts: 'Water' }] }),
+      OWNER,
+    ),
+    /Invalid accounts\. Accounts must be an array/,
   )
 })
 
@@ -212,6 +314,60 @@ test('rejects an array body', () => {
   assertBadRequest(validateCreateProperty([], OWNER), /Missing required fields/)
 })
 
+// Property PATCH validation: any of name, address, type, isActive; never empty.
+
+test('accepts a partial property update and trims text', () => {
+  const result = validateUpdateProperty({
+    name: '  New Name  ',
+    address: '  New Address  ',
+    type: ' commercial ',
+    isActive: false,
+    ownerId: OTHER_OWNER,
+  })
+
+  assert.ok(result.ok)
+  assert.deepEqual(result.value, {
+    name: 'New Name',
+    address: 'New Address',
+    type: 'commercial',
+    isActive: false,
+  })
+})
+
+for (const body of [{}, { units: [] }, null, []]) {
+  test(`rejects an empty property update: ${JSON.stringify(body)}`, () => {
+    assertBadRequest(
+      validateUpdateProperty(body),
+      /at least one of name, address, type, or isActive/,
+    )
+  })
+}
+
+for (const field of ['name', 'address'] as const) {
+  for (const value of ['', '   ', 42]) {
+    test(`rejects a property update ${field} ${JSON.stringify(value)}`, () => {
+      assertBadRequest(
+        validateUpdateProperty({ [field]: value }),
+        /Missing required fields/,
+      )
+    })
+  }
+}
+
+test('rejects an invalid property update type', () => {
+  assertBadRequest(
+    validateUpdateProperty({ type: 'industrial' }),
+    /Invalid property type/,
+  )
+})
+
+test('rejects a non-boolean property update isActive', () => {
+  assertBadRequest(
+    validateUpdateProperty({ isActive: 'yes' }),
+    /Invalid isActive/,
+  )
+})
+
 // The wire shape: domain `Property` and nothing else. The owner must never
 // serialise, in either naming convention.
 
@@ -221,29 +377,86 @@ function row(overrides: Partial<PropertyRow> = {}): PropertyRow {
     name: 'Riverside Duplex',
     address: '12 River Road',
     type: 'residential',
-    units: 2,
     isActive: true,
     createdAt: new Date('2026-11-26T10:00:00.000Z'),
     ...overrides,
   }
 }
 
-test('maps a row to the wire property', () => {
+function unitRow(overrides: Partial<PropertyUnitRow> = {}): PropertyUnitRow {
+  return {
+    id: UNIT_ID,
+    propertyId: '9b1c3f22-6a1e-4f8f-9f0e-2c3b4a5d6e7f',
+    name: 'Unit 1',
+    createdAt: new Date('2026-11-26T10:00:00.000Z'),
+    updatedAt: new Date('2026-11-26T11:00:00.000Z'),
+    ...overrides,
+  }
+}
+
+function accountRow(
+  overrides: Partial<PropertyAccountRow> = {},
+): PropertyAccountRow {
+  return {
+    id: 'c4d5e6f7-a8b9-4c0d-8e1f-2a3b4c5d6e7f',
+    propertyId: '9b1c3f22-6a1e-4f8f-9f0e-2c3b4a5d6e7f',
+    unitId: UNIT_ID,
+    label: 'Water',
+    provider: 'Maynilad',
+    accountNumber: '68544368',
+    meterNumber: null,
+    notes: null,
+    createdAt: new Date('2026-11-26T10:00:00.000Z'),
+    updatedAt: new Date('2026-11-26T11:00:00.000Z'),
+    ...overrides,
+  }
+}
+
+test('maps a row to the wire property with empty units and accounts by default', () => {
   assert.deepEqual(toProperty(row()), {
     id: '9b1c3f22-6a1e-4f8f-9f0e-2c3b4a5d6e7f',
     name: 'Riverside Duplex',
     address: '12 River Road',
     type: 'residential',
-    units: 2,
+    units: [],
+    accounts: [],
     isActive: true,
     createdAt: '2026-11-26T10:00:00.000Z',
   })
 })
 
-test('omits units on the wire when the row has none', () => {
-  const wire = toProperty(row({ units: null }))
-
-  assert.equal(Object.hasOwn(wire, 'units'), false)
+test('maps nested unit and account rows into the wire property', () => {
+  assert.deepEqual(toProperty(row(), [unitRow()], [accountRow()]), {
+    id: '9b1c3f22-6a1e-4f8f-9f0e-2c3b4a5d6e7f',
+    name: 'Riverside Duplex',
+    address: '12 River Road',
+    type: 'residential',
+    units: [
+      {
+        id: UNIT_ID,
+        propertyId: '9b1c3f22-6a1e-4f8f-9f0e-2c3b4a5d6e7f',
+        name: 'Unit 1',
+        createdAt: '2026-11-26T10:00:00.000Z',
+        updatedAt: '2026-11-26T11:00:00.000Z',
+      },
+    ],
+    accounts: [
+      {
+        id: 'c4d5e6f7-a8b9-4c0d-8e1f-2a3b4c5d6e7f',
+        propertyId: '9b1c3f22-6a1e-4f8f-9f0e-2c3b4a5d6e7f',
+        unitId: UNIT_ID,
+        label: 'Water',
+        provider: 'Maynilad',
+        accountNumber: '68544368',
+        meterNumber: null,
+        notes: null,
+        createdAt: '2026-11-26T10:00:00.000Z',
+        updatedAt: '2026-11-26T11:00:00.000Z',
+      },
+    ],
+    isActive: true,
+    createdAt: '2026-11-26T10:00:00.000Z',
+  })
 })
 
 test('serialises no owner field', () => {
@@ -324,23 +537,25 @@ test('the list query scopes to the owner and orders active-first, newest-first',
   )
 })
 
-test('the list query selects no owner column', () => {
+test('the list query selects no owner or legacy units column', () => {
   const { sql } = listOwnedPropertiesQuery(db, OWNER.userId).toSQL()
   const selectList = sql.slice(0, sql.indexOf(' from '))
 
   assert.doesNotMatch(selectList, /owner_id/)
+  assert.doesNotMatch(selectList, /"units"/)
   assert.match(
     selectList,
-    /"id", "name", "address", "type", "units", "is_active", "created_at"/,
+    /"id", "name", "address", "type", "is_active", "created_at"/,
   )
 })
 
-test('the insert query writes the verified owner last', () => {
+test('the insert query omits legacy units and writes the verified owner last', () => {
   const { sql, params } = insertOwnedPropertyQuery(db, {
     name: 'Riverside Duplex',
     address: '12 River Road',
     type: 'residential',
-    units: null,
+    units: [],
+    accounts: [],
     isActive: true,
     ownerId: OWNER.userId,
   }).toSQL()
@@ -348,27 +563,57 @@ test('the insert query writes the verified owner last', () => {
 
   assert.match(
     oneLine,
-    /insert into "properties" \("id", "name", "address", "type", "units", "is_active", "created_at", "owner_id"\) values \(default, \$1, \$2, \$3, \$4, \$5, default, \$6\)/,
+    /insert into "properties" \("id", "name", "address", "type", "is_active", "created_at", "owner_id"\) values \(default, \$1, \$2, \$3, \$4, default, \$5\)/,
   )
   assert.equal(params.at(-1), OWNER.userId)
 })
 
-test('the insert returns the wire columns and no owner', () => {
+test('the insert returns the wire columns and no owner or legacy units', () => {
   const { sql } = insertOwnedPropertyQuery(db, {
     name: 'Riverside Duplex',
     address: '12 River Road',
     type: 'residential',
-    units: null,
+    units: [],
+    accounts: [],
     isActive: true,
     ownerId: OWNER.userId,
   }).toSQL()
   const returning = sql.slice(sql.indexOf(' returning ') + ' returning '.length)
 
   assert.doesNotMatch(returning, /owner_id/)
+  assert.doesNotMatch(returning, /"units"/)
   assert.match(
     returning,
-    /"id", "name", "address", "type", "units", "is_active", "created_at"/,
+    /"id", "name", "address", "type", "is_active", "created_at"/,
   )
+})
+
+test('the update query matches id and owner together and returns the wire columns', () => {
+  const { sql, params } = updateOwnedPropertyQuery(
+    db,
+    '9b1c3f22-6a1e-4f8f-9f0e-2c3b4a5d6e7f',
+    OWNER.userId,
+    { name: 'Updated Name', isActive: false },
+  ).toSQL()
+  const oneLine = sql.replace(/\s+/g, ' ').trim()
+
+  assert.match(
+    oneLine,
+    /update "properties" set "name" = \$1, "is_active" = \$2/,
+  )
+  assert.match(
+    oneLine,
+    /"properties"\."id" = \$3 and "properties"\."owner_id" = \$4/,
+  )
+  assert.deepEqual(params, [
+    'Updated Name',
+    false,
+    '9b1c3f22-6a1e-4f8f-9f0e-2c3b4a5d6e7f',
+    OWNER.userId,
+  ])
+  const returning = sql.slice(sql.indexOf(' returning ') + ' returning '.length)
+  assert.doesNotMatch(returning, /owner_id/)
+  assert.doesNotMatch(returning, /"units"/)
 })
 
 test('the delete query matches the id and the owner together', () => {

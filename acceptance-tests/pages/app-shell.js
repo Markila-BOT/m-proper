@@ -13,6 +13,8 @@ const TABS = {
   overview: 'Overview',
   transactions: 'Transactions',
   properties: 'Properties',
+  // rental-contract-generation adds the Contracts surface as a section tab.
+  contracts: 'Contracts',
   // payment-reminders adds the fourth section tab; Settings stays a header
   // control (never a tab), so it is not in this map.
   reminders: 'Reminders',

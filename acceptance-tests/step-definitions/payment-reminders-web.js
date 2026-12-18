@@ -32,6 +32,8 @@ const { requirePage } = require('../pages/browser');
 const shell = require('../pages/app-shell');
 const settingsPage = require('../pages/settings');
 const propertiesView = require('../pages/properties-view');
+const propertyDetails = require('../pages/property-details-dialog');
+const contractsPage = require('../pages/contracts');
 const remindersPage = require('../pages/reminders');
 const signInPage = require('../pages/sign-in');
 const authState = require('../support/auth-state');
@@ -975,6 +977,50 @@ When('the operator opens the Reminders tab', async function () {
 
 Then('the surface names the failed connection and the recovery', async function () {
   const page = requirePage(this);
+  if (this.lesseeUnreachable) {
+    const marker = await propertyDetails.expectUnreachableLesseesState(page);
+    assert.strictEqual(
+      await marker.getAttribute('role'),
+      'status',
+      'the shared unreachable state must announce itself as a status to assistive technology'
+    );
+    const line = (await marker.innerText()).trim();
+    assert.match(line, /unreachab/i, `the state must name the failed connection (saw "${line}")`);
+    assert.match(line, /(try again|reload)/i, `the state must name the recovery (saw "${line}")`);
+    await waitFor(() => this.lesseeAborts.length > 0, {
+      timeoutMs: 30_000,
+      intervalMs: 250,
+      label: 'the surface’s lessees request to reach the aborted route',
+    });
+    assert.ok(
+      this.lesseeAborts.every((url) => new URL(url).pathname.startsWith('/api/property-lessees')),
+      `the aborted requests must be the property-lessees route, saw: ${this.lesseeAborts.join(', ')}`
+    );
+    console.log('[property-lessees] the failed lessees fetch mounted the unreachable state');
+    return;
+  }
+  if (this.contractsUnreachable) {
+    const marker = await contractsPage.expectUnreachableState(page);
+    assert.strictEqual(
+      await marker.getAttribute('role'),
+      'status',
+      'the shared unreachable state must announce itself as a status to assistive technology'
+    );
+    const line = (await marker.innerText()).trim();
+    assert.match(line, /unreachab/i, `the state must name the failed connection (saw "${line}")`);
+    assert.match(line, /(try again|reload)/i, `the state must name the recovery (saw "${line}")`);
+    await waitFor(() => this.propertyAborts.length > 0, {
+      timeoutMs: 30_000,
+      intervalMs: 250,
+      label: 'the Contracts surface’s properties request to reach the aborted route',
+    });
+    assert.ok(
+      this.propertyAborts.every((url) => new URL(url).pathname.startsWith('/api/properties')),
+      `the aborted requests must be the properties route, saw: ${this.propertyAborts.join(', ')}`
+    );
+    console.log('[rental-contracts] the failed properties fetch mounted the unreachable state on Contracts');
+    return;
+  }
   const marker = await remindersPage.expectUnreachableState(page);
   assert.strictEqual(
     await marker.getAttribute('role'),

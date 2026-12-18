@@ -18,6 +18,14 @@ import * as schema from '../../db/schema.ts'
 /** The typed Drizzle handle the route handlers query through. */
 export type AppDatabase = PostgresJsDatabase<typeof schema>
 
+/** The transaction handle Drizzle hands to `db.transaction`. */
+export type AppTransaction = Parameters<
+  Parameters<AppDatabase['transaction']>[0]
+>[0]
+
+/** Either the pool handle or a transaction; both run the same queries. */
+export type DatabaseExecutor = AppDatabase | AppTransaction
+
 /** A small pool: Vercel runs short-lived function instances. */
 export const DATABASE_POOL_SIZE = 3
 

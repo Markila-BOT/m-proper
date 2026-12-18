@@ -44,7 +44,8 @@ export const driftedProperty: Property = {
   name: 'Drifted Shape',
   address: 'Acceptance Probe Way 1',
   type: 'residential',
-  units: 1,
+  units: [],
+  accounts: [],
   isActive: true,
   created_at: '2026-01-01T00:00:00Z',
 }

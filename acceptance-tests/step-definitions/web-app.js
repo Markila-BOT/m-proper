@@ -55,11 +55,27 @@ Given('the user opens the application with the properties API available', async 
   // After-hook cleanup) so this scenario has something the API returns to
   // display; the assertion still reads whatever the API lists, never a
   // hardcoded name.
-  const arranged = await this.postProbeProperty({ address: 'Acceptance Probe Way 0' });
+  const arranged = await this.postProbeProperty({
+    address: 'Acceptance Probe Way 0',
+    units: [
+      {
+        name: 'Unit 1',
+        accounts: [
+          {
+            label: 'Electricity',
+            provider: 'Meralco',
+            accountNumber: '1234',
+          },
+        ],
+      },
+    ],
+    accounts: [{ label: 'Property Tax', provider: 'BIR', accountNumber: 'TDN-1' }],
+  });
   assert.ok(
     arranged.status === 201 && arranged.body && arranged.body.data && arranged.body.data.id,
     `arrangement failed: could not create a property for this landlord (${arranged.status})`
   );
+  this.arrangedPropertyWithDetails = arranged.body.data;
 
   const page = requirePage(this);
   await shell.open(page);
@@ -87,7 +103,7 @@ Given('the user submits a valid new property form', async function () {
   this.uiPropertyPayload = this.probePayload({
     address: 'Acceptance Probe Way 2',
     type: 'commercial', // a non-default type proves the Radix select pick
-    units: 2,
+    units: [{ name: 'Unit 1' }, { name: 'Unit 2' }],
   });
   await addPropertyModal.submitProperty(page, this.uiPropertyPayload);
 });
@@ -112,6 +128,12 @@ Then('the application creates the property through the API', async function () {
     this.uiPropertyPayload.type,
     'the type picked in the Radix select must round-trip through the API'
   );
+  assert.deepStrictEqual(
+    created.units.map((unit) => unit.name),
+    this.uiPropertyPayload.units.map((unit) => unit.name),
+    'the units added in the create form must round-trip through the API'
+  );
+  assert.deepStrictEqual(created.accounts, [], 'no accounts were added for this form');
   // Register the row for the After-hook cleanup.
   this.createdPropertyIds.push(created.id);
 });

@@ -182,6 +182,23 @@ Given('a reminders request with no access token', async function () {
 });
 
 When('the API answers', async function () {
+  if (this.unitAuthRequest) {
+    // The property-accounts unit scenario shares this boundary sentence: one
+    // unauthenticated unit create is the request the 401 answers.
+    this.unitAuthResponse = await this.postPropertyUnit(this.unitAuthRequest, {
+      session: false,
+    });
+    return;
+  }
+  if (this.lesseeAuthRequest) {
+    // The property-lessees unauthenticated scenario shares this boundary
+    // sentence: the read and the write must both be refused at identity.
+    this.lesseeUnauthListResponse = await this.getPropertyLesseesList({ session: false });
+    this.lesseeAuthResponse = await this.postPropertyLessee(this.lesseeAuthRequest, {
+      session: false,
+    });
+    return;
+  }
   assert.strictEqual(
     this.remindersRequestWithoutToken,
     true,
@@ -200,6 +217,27 @@ When('the API answers', async function () {
 });
 
 Then('it answers 401 with the standard envelope', async function () {
+  if (this.unitAuthRequest) {
+    const body = assertEnvelope(this.unitAuthResponse || this.lastResponse(), {
+      status: 401,
+      success: false,
+    });
+    assert.ok(!('data' in body), 'the 401 must carry no data, so nothing was read');
+    return;
+  }
+  if (this.lesseeAuthRequest) {
+    for (const [label, response] of [
+      ['the unauthenticated lessee list', this.lesseeUnauthListResponse],
+      ['the unauthenticated lessee create', this.lesseeAuthResponse],
+    ]) {
+      const body = assertEnvelope(response, { status: 401, success: false });
+      assert.ok(
+        !('data' in body),
+        `${label} must carry no data, so nothing was read or written`
+      );
+    }
+    return;
+  }
   assert.strictEqual(this.responses.length, 2, 'both the read and the write must have been attempted');
   for (const response of this.responses) {
     const body = assertEnvelope(response, { status: 401, success: false });
@@ -208,6 +246,39 @@ Then('it answers 401 with the standard envelope', async function () {
 });
 
 Then('nothing is read or written', async function () {
+  if (this.unitAuthRequest) {
+    const response = await this.fetchPropertiesListQuiet();
+    const body = assertEnvelope(response, { status: 200, success: true });
+    assert.ok(Array.isArray(body.data), 'the property list must still be readable by the authenticated owner');
+    const property = body.data.find((row) => row.id === this.unitAuthProperty.id);
+    assert.ok(property, 'the arranged property must still be listed');
+    assert.deepStrictEqual(
+      property.units,
+      [],
+      'the unauthenticated unit request must not write a unit'
+    );
+    return;
+  }
+  if (this.lesseeAuthRequest) {
+    const response = await this.fetchPropertyLesseesListQuiet();
+    const body = assertEnvelope(response, { status: 200, success: true });
+    assert.ok(
+      Array.isArray(body.data),
+      'the lessee list must still be readable by the authenticated owner'
+    );
+    const beforeIds = (this.lesseesBeforeRefusal || []).map((row) => row.id).sort();
+    const afterIds = body.data.map((row) => row.id).sort();
+    assert.deepStrictEqual(
+      afterIds,
+      beforeIds,
+      'the unauthenticated lessee requests must not change the lessee list'
+    );
+    assert.ok(
+      !body.data.some((row) => row.propertyId === this.lesseeAuthProperty.id),
+      'the unauthenticated lessee create must not write a lessee for the arranged property'
+    );
+    return;
+  }
   const labels = listedLabels(await this.fetchPaymentLabelsListQuiet(), 'the label list');
   const reminders = listedReminders(await this.fetchPaymentRemindersListQuiet(), 'the reminder list');
 

@@ -130,12 +130,89 @@ function postProperty(payload, options = {}) {
   return apiFetch('/api/properties', { ...options, method: 'POST', body: payload });
 }
 
+function patchPropertyById(id, payload, options = {}) {
+  return apiFetch(`/api/properties/${encodeURIComponent(id)}`, {
+    ...options,
+    method: 'PATCH',
+    body: payload,
+  });
+}
+
 function deletePropertyById(id, options = {}) {
   return apiFetch(`/api/properties/${encodeURIComponent(id)}`, { ...options, method: 'DELETE' });
 }
 
 function deletePropertyWithoutId(options = {}) {
   return apiFetch('/api/properties', { ...options, method: 'DELETE' });
+}
+
+// --- property units and accounts (the property-accounts capability) ---
+//
+// Units and accounts are nested on the property reads and have their own
+// owner-scoped collection plus /:id routes; the caller's identity is the cookie
+// session, so these take the same subject options as every other API call.
+
+function postPropertyUnit(payload, options = {}) {
+  return apiFetch('/api/property-units', { ...options, method: 'POST', body: payload });
+}
+
+function patchPropertyUnit(id, payload, options = {}) {
+  return apiFetch(`/api/property-units/${encodeURIComponent(id)}`, {
+    ...options,
+    method: 'PATCH',
+    body: payload,
+  });
+}
+
+function deletePropertyUnitById(id, options = {}) {
+  return apiFetch(`/api/property-units/${encodeURIComponent(id)}`, {
+    ...options,
+    method: 'DELETE',
+  });
+}
+
+function postPropertyAccount(payload, options = {}) {
+  return apiFetch('/api/property-accounts', { ...options, method: 'POST', body: payload });
+}
+
+function patchPropertyAccount(id, payload, options = {}) {
+  return apiFetch(`/api/property-accounts/${encodeURIComponent(id)}`, {
+    ...options,
+    method: 'PATCH',
+    body: payload,
+  });
+}
+
+function deletePropertyAccountById(id, options = {}) {
+  return apiFetch(`/api/property-accounts/${encodeURIComponent(id)}`, {
+    ...options,
+    method: 'DELETE',
+  });
+}
+
+// --- property lessees (the property-lessees capability) ---
+
+function getPropertyLesseesList(options = {}) {
+  return apiFetch('/api/property-lessees', options);
+}
+
+function postPropertyLessee(payload, options = {}) {
+  return apiFetch('/api/property-lessees', { ...options, method: 'POST', body: payload });
+}
+
+function patchPropertyLessee(id, payload, options = {}) {
+  return apiFetch(`/api/property-lessees/${encodeURIComponent(id)}`, {
+    ...options,
+    method: 'PATCH',
+    body: payload,
+  });
+}
+
+function deletePropertyLesseeById(id, options = {}) {
+  return apiFetch(`/api/property-lessees/${encodeURIComponent(id)}`, {
+    ...options,
+    method: 'DELETE',
+  });
 }
 
 function getApiHealth(options = {}) {
@@ -257,8 +334,19 @@ module.exports = {
   apiFetch,
   getPropertiesList,
   postProperty,
+  patchPropertyById,
   deletePropertyById,
   deletePropertyWithoutId,
+  postPropertyUnit,
+  patchPropertyUnit,
+  deletePropertyUnitById,
+  postPropertyAccount,
+  patchPropertyAccount,
+  deletePropertyAccountById,
+  getPropertyLesseesList,
+  postPropertyLessee,
+  patchPropertyLessee,
+  deletePropertyLesseeById,
   getApiHealth,
   getTransactionsList,
   postTransaction,

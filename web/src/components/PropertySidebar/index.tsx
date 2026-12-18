@@ -8,6 +8,7 @@ import { PropertyTypeIcon } from '../PropertyTypeIcon'
 import { UnreachableState } from '../UnreachableState'
 import { formatMoney } from '../../lib/format'
 import { PROPERTY_TYPE } from '#/lib/domain'
+import { unitCountLabel } from '../../properties/propertyForm'
 
 type PropertySidebarProps = {
   isCollapsed: boolean
@@ -286,10 +287,7 @@ export default function PropertySidebar({
                   <div className="flex items-center justify-between text-xs">
                     <div className="flex items-center space-x-1 text-ink-soft">
                       <FiUsers className="h-3 w-3" />
-                      <span>
-                        {property.units}{' '}
-                        {property.units === 1 ? 'unit' : 'units'}
-                      </span>
+                      <span>{unitCountLabel(property.units)}</span>
                     </div>
                     <span className="font-sans text-caption font-semibold uppercase tracking-[0.14em] text-ink-soft">
                       {property.type}
